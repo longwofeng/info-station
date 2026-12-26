@@ -27,7 +27,7 @@ jobs:
         env:
           VIDEO_URL: ${{ inputs.video_url || 'https://www.bilibili.com/video/BV1TxSjzPEn8' }}
         run: |
-          python scripts/bilibili_native_subtitles.py "$VIDEO_URL"
+          if [[ "$VIDEO_URL" == *"/BV"* ]]; then python scripts/bilibili_native_subtitles.py "$VIDEO_URL"; fi
           python scripts/bilibili_browser_subtitles.py "$VIDEO_URL"
       - name: Upload subtitle evidence
         if: always()
