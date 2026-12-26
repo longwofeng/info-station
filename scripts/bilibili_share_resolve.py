@@ -19,18 +19,21 @@ def resolve(text,opener=None):
     parsed=urlsplit(original)
     if parsed.scheme!="https" or parsed.hostname not in SHORT_HOSTS|VIDEO_HOSTS:raise ValueError("HOST_NOT_ALLOWED")
     if parsed.hostname in SHORT_HOSTS:
-        opener=opener or urllib.request.build_opener()
-        class SafeRedirect(urllib.request.HTTPRedirectHandler):
-            def redirect_request(self,req,fp,code,msg,headers,newurl):
-                target=urlsplit(newurl)
-                if target.scheme!="https" or target.hostname not in SHORT_HOSTS|VIDEO_HOSTS:raise ValueError("REDIRECT_HOST_NOT_ALLOWED")
-                return super().redirect_request(req,fp,code,msg,headers,newurl)
-        if opener is None:raise RuntimeError("unreachable")
-        if isinstance(opener,urllib.request.OpenerDirector):
-            opener=urllib.request.build_opener(SafeRedirect)
-        request=urllib.request.Request(original,headers={"User-Agent":"Mozilla/5.0","Referer":"https://www.bilibili.com/"})
-        with opener.open(request,timeout=12) as response:
-            resolved=response.geturl()
+        if opener is None:
+            import subprocess
+            result = subprocess.check_output([
+                "curl", "-q", "-sS", "--max-time", "12", "-o", "/dev/null",
+                "-w", "%{http_code} %{redirect_url}", "--", original
+            ], text=True)
+            status, _, resolved = result.partition(" ")
+            if status not in {"301","302","303","307","308"}:
+                raise ValueError("SHORTLINK_HTTP_" + status)
+        else:
+            with opener.open(urllib.request.Request(original), timeout=12) as response:
+                resolved=response.geturl()
+        target=urlsplit(resolved)
+        if target.scheme!="https" or target.hostname not in VIDEO_HOSTS:
+            raise ValueError("REDIRECT_HOST_NOT_ALLOWED")
     else:resolved=original
     parsed=urlsplit(resolved)
     if parsed.hostname not in VIDEO_HOSTS:raise ValueError("NOT_VIDEO_PAGE")
