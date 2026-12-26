@@ -1,0 +1,28 @@
+name: Bilibili native subtitle probe
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: Bilibili video URL
+        required: true
+        default: https://www.bilibili.com/video/BV1TxSjzPEn8
+permissions:
+  contents: read
+jobs:
+  native-subtitles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe native subtitles (no ASR)
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: python scripts/bilibili_native_subtitles.py "$VIDEO_URL"
+      - name: Upload subtitle evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilibili-native-subtitles
+          path: output/subtitles/*
+          if-no-files-found: warn
+          retention-days: 3
