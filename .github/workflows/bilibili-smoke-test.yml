@@ -1,0 +1,27 @@
+name: Bilibili real-link smoke test
+on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-smoke-test.yml'
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install yt-dlp and FFmpeg
+        uses: AnimMouse/setup-yt-dlp@v3
+      - name: Download Bilibili sample
+        shell: bash
+        run: |
+          mkdir -p output
+          yt-dlp --no-playlist --merge-output-format mp4 --recode-video mp4 --max-filesize 100M -o 'output/video.%(ext)s' -- 'https://b23.tv/C1HeaT1'
+          ls -lh output/
+      - name: Upload sample artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilibili-real-link-test
+          path: output/*.mp4
+          if-no-files-found: error
+          retention-days: 7
