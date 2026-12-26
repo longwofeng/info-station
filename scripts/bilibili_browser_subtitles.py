@@ -127,6 +127,11 @@ def probe(url, output):
                 result["page_title"]=page.title()
             except Exception: pass
             page.wait_for_timeout(2500)
+            if not result["tracks"]:
+                try:
+                    page.reload(wait_until="domcontentloaded",timeout=25000)
+                    page.wait_for_timeout(4000)
+                except Exception as e: result["retry_error"]=type(e).__name__
         except Exception as e: result["error"]=str(e)[:250]
         for t in result["tracks"][:3]:
             u=t.get("url")
