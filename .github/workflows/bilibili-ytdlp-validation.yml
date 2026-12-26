@@ -1,4 +1,4 @@
-name: Bilibili integrated browser fetch validation
+name: Bilibili integrated audio-video metadata validation
 on:
   push:
     paths:
@@ -20,17 +20,18 @@ jobs:
       - name: Fetch metadata and video in one browser session
         run: |
           python scripts/bilibili_browser_fetch.py 'https://www.bilibili.com/video/BV1TxSjzPEn8'
-          ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video-only.m4s > output/video-ffprobe.json
+          ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
+          ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
           python - <<'PY'
           import json
           r=json.load(open('output/integration-report.json'))
           m=json.load(open('output/video-metadata.json'))
           f=json.load(open('output/video-ffprobe.json'))
-          assert r['video_complete'] and r['metadata_complete']
+          assert r['video_complete'] and r['metadata_complete'] and r['audio_complete']
           assert m['bvid']==r['bvid'] and m['title']
           assert 'video' in [s['codec_type'] for s in f['streams']]
-          assert 'audio' not in [s['codec_type'] for s in f['streams']]
-          print('INTEGRATED_VIDEO_METADATA_PASS')
+          assert 'audio' in [s['codec_type'] for s in f['streams']]
+          print('INTEGRATED_AV_METADATA_PASS')
           PY
       - name: Upload integrated evidence
         if: always()
