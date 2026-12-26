@@ -10,7 +10,7 @@ on:
       video_url:
         description: Bilibili video URL
         required: true
-        default: https://www.bilibili.com/video/BV1TxSjzPEn8
+        default: https://www.bilibili.com/video/av117845749012376
 permissions:
   contents: read
 jobs:
