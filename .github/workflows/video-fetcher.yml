@@ -204,6 +204,20 @@ jobs:
                           "-q:v", "2", "cover.jpg"], check=True)
           Path("cover.jpg").replace(root / "cover.jpg")
           PY
+      - name: Recover matching text tracks on a repeat reading
+        if: env.REUSED == 'true' && (steps.resolve.outputs.ocr == 'true' || steps.resolve.outputs.speech == 'true')
+        continue-on-error: true
+        env:
+          LEVEL: ${{ steps.resolve.outputs.level }}
+          GRID: ${{ steps.resolve.outputs.grid || inputs.grid }}
+          FPS: ${{ steps.resolve.outputs.fps || inputs.fps }}
+          START: ${{ steps.resolve.outputs.start || inputs.start }}
+          LENGTH: ${{ steps.resolve.outputs.seconds || inputs.seconds }}
+          OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
+          SPEECH: ${{ steps.resolve.outputs.speech || inputs.speech }}
+          GH_TOKEN: ${{ github.token }}
+          REUSE: ${{ steps.resolve.outputs.reuse }}
+        run: python scripts/reuse_tracks.py
       - name: Optional clip boards and independent text tracks
         id: enhance
         if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
@@ -224,17 +238,22 @@ jobs:
             START=0
             LENGTH=$(ffprobe -v error -show_entries format=duration -of csv=p=0 output/video.mp4 | awk '{print int($1+0.999999)}')
           fi
-          if [[ "$OCR" == true ]]; then
+          if [[ "$OCR" == true && "$CACHED_OCR" != true ]]; then
             if python -m pip install rapidocr-onnxruntime; then args+=(--ocr); else echo "::warning::OCR unavailable"; fi
           fi
           time python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}"
-          if [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
+          if [[ "$CACHED_OCR" == true ]]; then cp saved-ocr.json output/enhanced/ocr.json; fi
+          if [[ "$CACHED_SPEECH" == true ]]; then
+            cp saved-asr.json output/enhanced/asr.json
+          elif [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
             python -m pip install sherpa-onnx numpy
             curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
             python scripts/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
           fi
       - name: Combine available tracks into timed segments
         if: always() && hashFiles('output/enhanced/index.json') != ''
+        continue-on-error: true
+        id: combine
         run: python scripts/timeline.py
       - uses: actions/upload-artifact@v4
         if: env.is_bilibili == 'true'
@@ -264,10 +283,12 @@ jobs:
       - name: Verify requested reading after preserving fallback artifacts
         if: steps.enhance.outcome != 'skipped'
         env:
+          COMBINED: ${{ steps.combine.outcome }}
           RESULT: ${{ steps.enhance.outcome }}
           OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
         run: |
           test "$RESULT" = success
+          test "$COMBINED" = success
           test -s output/enhanced/index.json
           compgen -G 'output/enhanced/segment-*.json'
           if [[ "$OCR" == true ]]; then test -s output/enhanced/ocr.json; fi
