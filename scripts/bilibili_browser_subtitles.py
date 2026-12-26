@@ -37,7 +37,7 @@ def protobuf_strings(data, depth=0):
 
 def probe(url, output):
     bvid=re.search(r'BV[0-9A-Za-z]{10}',url)
-    aid_match=re.search(r"/av(\\d+)",url)
+    aid_match=re.search(r"/av([0-9]+)",url)
     if not bvid and not aid_match: raise ValueError("VIDEO_ID_REQUIRED")
     output=Path(output);output.mkdir(parents=True,exist_ok=True)
     result={"video_id":bvid.group() if bvid else "av"+aid_match.group(1),"status":"UNVERIFIED","asr_used":False,"responses":[],"tracks":[]}
