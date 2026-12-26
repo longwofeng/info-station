@@ -34,4 +34,6 @@
 
 ## 索引
 
+[增强视频阅读架构讨论（规划中）](docs/ENHANCED_READING.md) · 语音转录、连续抽帧、分镜拼图与画面文字识别
+
 [正式工作流](.github/workflows/video-fetcher.yml) · [链接解析](scripts/bilibili_share_resolve.py) · [处理脚本](scripts/) · [故障速查与历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
