@@ -44,10 +44,10 @@ def rebuild_subtitle_url(raw):
         return 'https:'+raw
     if not raw.startswith('//subtitle.bilibili.com/'):
         return None
-    from urllib.parse import unquote, quote
+    from urllib.parse import unquote_to_bytes, quote
     path_and_query=raw[len('//subtitle.bilibili.com/'):]
     path,sep,query=path_and_query.partition('?')
-    path=unquote(path)
+    path=unquote_to_bytes(path).decode("latin-1")
     for prefix,key in KEY_PAIRS:
         key+='bilibili'
         decoded=''.join(chr(ord(ch)^ord(key[i%len(key)])) for i,ch in enumerate(path))
