@@ -17,7 +17,9 @@ def download(url,output):
     if not m:raise ValueError("CANONICAL_BVID_REQUIRED")
     bvid=m.group()
     out=Path(output);out.mkdir(parents=True,exist_ok=True)
-    probe("https://www.bilibili.com/video/"+bvid,str(out))
+    for attempt in range(3):
+        probe("https://www.bilibili.com/video/"+bvid,str(out))
+        if list(out.glob("subtitle-ai-*.json")):break
     observed=json.loads((out/"browser-subtitle-report.json").read_text(encoding="utf-8"))
     report={"bvid":bvid,"status":"NO_NATIVE_SUBTITLES","asr_used":False,"languages":{}}
     if observed.get("aid") is None or observed.get("cid") is None or "视频去哪了" in observed.get("page_title",""):
