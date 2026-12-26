@@ -31,7 +31,7 @@ jobs:
               url=result['canonical_url']
               is_bili='true'
           except ValueError:
-              if re.search(r'b23\\.tv|bili(?:22|23|33|2233)\\.cn|bilibili\\.com',raw,re.I): raise
+              if re.search(r'b23\.tv|bili(?:22|23|33|2233)\.cn|bilibili\.com',raw,re.I): raise
               url=raw;is_bili='false'
           with open(os.environ['GITHUB_OUTPUT'],'a') as f:
               f.write('url='+url+'\\n')
@@ -59,7 +59,7 @@ jobs:
           VIDEO_URL: ${{ steps.resolve.outputs.url }}
         run: python scripts/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
-        if: ${{ !steps.resolve.outputs.is_bilibili == 'true' }}
+        if: steps.resolve.outputs.is_bilibili != 'true'
         env:
           VIDEO_URL: ${{ steps.resolve.outputs.url }}
         shell: bash
