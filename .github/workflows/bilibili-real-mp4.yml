@@ -1,0 +1,62 @@
+name: Bilibili real MP4 download test
+on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-real-mp4.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Download actual Bilibili media using validated transport identity
+        shell: bash
+        run: |
+          mkdir -p output
+          python - <<'PY'
+          import json, subprocess, os, sys
+          bv='BV1TxSjzPEn8'
+          ua='curl/8.10.1'
+          def get(url):
+              p=subprocess.run(['curl','--compressed','-sS','-f','-L','--max-time','35','-A',ua,'-H','Referer: https://www.bilibili.com/','--',url],capture_output=True)
+              if p.returncode: raise RuntimeError('API request failed rc='+str(p.returncode))
+              j=json.loads(p.stdout)
+              if j.get('code')!=0:raise RuntimeError('API business code='+str(j.get('code')))
+              return j['data']
+          info=get('https://api.bilibili.com/x/web-interface/view?bvid='+bv)
+          cid=info['cid']
+          play=get(f'https://api.bilibili.com/x/player/playurl?bvid={bv}&cid={cid}&qn=16&fnval=0')
+          streams=play.get('durl') or []
+          print('INFO bvid='+bv+' cid='+str(cid)+' quality='+str(play.get('quality'))+' durl_count='+str(len(streams)),flush=True)
+          if not streams:raise RuntimeError('No progressive media URL; DASH path not attempted')
+          if len(streams)!=1:raise RuntimeError('Multi-segment video; not handled by bounded test')
+          stream=streams[0]
+          size=stream.get('size',0)
+          print('MEDIA declared_size_bytes='+str(size),flush=True)
+          if size and size>60_000_000:raise RuntimeError('Media exceeds 60MB test budget')
+          urls=[stream['url']]+stream.get('backup_url',[])
+          output='output/bilibili_BV1TxSjzPEn8.mp4'
+          for i,url in enumerate(urls[:3]):
+              p=subprocess.run(['curl','-sS','-f','-L','--retry','1','--max-time','180','--max-filesize','60000000','-A',ua,'-H','Referer: https://www.bilibili.com/','-o',output,'--',url],capture_output=True)
+              if p.returncode==0 and os.path.exists(output) and os.path.getsize(output)>1000:
+                  print('MEDIA_DOWNLOAD_PASS bytes='+str(os.path.getsize(output))+' mirror='+str(i),flush=True)
+                  break
+              print('MEDIA_ATTEMPT_FAILED mirror='+str(i)+' rc='+str(p.returncode),flush=True)
+          else:raise RuntimeError('All media CDN download attempts failed')
+          p=subprocess.run(['ffprobe','-v','error','-show_entries','format=format_name,duration,size','-of','json',output],capture_output=True,text=True)
+          print('FFPROBE rc='+str(p.returncode)+' '+p.stdout[:600],flush=True)
+          if p.returncode:raise RuntimeError('Downloaded media is not valid')
+          if 'mp4' not in json.loads(p.stdout)['format']['format_name']:
+              subprocess.run(['ffmpeg','-v','error','-y','-i',output,'-c','copy','output/converted.mp4'],check=True)
+              os.replace('output/converted.mp4',output)
+          print('FINAL_MP4_PASS bytes='+str(os.path.getsize(output)),flush=True)
+          PY
+      - name: Upload real video MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilibili-BV1TxSjzPEn8-mp4
+          path: output/*.mp4
+          if-no-files-found: error
+          retention-days: 7
