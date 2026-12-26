@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bilibili browser-based video-only fetch plus metadata, single browser visit."""
+"""Bilibili browser-based DASH video/audio fetch plus metadata, single browser visit."""
 import argparse, datetime, json, os, re, time, urllib.request
 from pathlib import Path
 from urllib.parse import urlparse
@@ -10,8 +10,8 @@ def fetch(url, out):
     if not match: raise ValueError('BVID_REQUIRED')
     bvid=match.group(0)
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
-    report={'bvid':bvid,'video_complete':False,'metadata_complete':False,'audio_downloaded':False}
-    urls=[]
+    report={'bvid':bvid,'video_complete':False,'metadata_complete':False,'audio_downloaded':False,'audio_complete':False}
+    urls=[];audio_urls=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
         page=browser.new_page(locale='zh-CN')
@@ -19,6 +19,9 @@ def fetch(url, out):
             try:
                 if 'playurl' in urlparse(r.url).path and r.status==200:
                     data=r.json().get('data') or {}
+                    for a in (data.get('dash') or {}).get('audio') or []:
+                        u=a.get('baseUrl') or a.get('base_url')
+                        if u: audio_urls.append(u)
                     for v in (data.get('dash') or {}).get('video') or []:
                         u=v.get('baseUrl') or v.get('base_url')
                         if u: urls.append(u)
@@ -36,6 +39,9 @@ def fetch(url, out):
             except Exception: pass
             page.wait_for_timeout(800)
         if playinfo:
+            for a in (playinfo.get('dash') or {}).get('audio') or []:
+                u=a.get('baseUrl') or a.get('base_url')
+                if u: audio_urls.append(u)
             for v in (playinfo.get('dash') or {}).get('video') or []:
                 u=v.get('baseUrl') or v.get('base_url')
                 if u: urls.append(u)
@@ -47,31 +53,46 @@ def fetch(url, out):
         (out/'video-metadata.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
         report['metadata_complete']=True
     report['video_url_obtained']=bool(urls)
-    if urls:
-        headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'}
-        def part(start,end):
-            req=urllib.request.Request(urls[0],headers={**headers,'Range':f'bytes={start}-{end}'})
+    report['audio_url_obtained']=bool(audio_urls)
+    headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'}
+    def download_track(candidates,name):
+        if not candidates: return None
+        def part(url,start,end):
+            req=urllib.request.Request(url,headers={**headers,'Range':f'bytes={start}-{end}'})
             with urllib.request.urlopen(req,timeout=30) as r:
                 body=r.read();cr=r.headers.get('Content-Range','')
-                m=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',cr)
+                m=re.fullmatch(r'bytes (\\d+)-(\\d+)/(\\d+)',cr)
                 if r.status!=206 or not m or int(m[1])!=start or int(m[2])!=end or len(body)!=end-start+1: raise RuntimeError('RANGE_INVALID')
                 return body,int(m[3])
-        first,total=part(0,1023)
-        if total>100_000_000: raise RuntimeError('VIDEO_OVER_100MB_TEST_LIMIT')
-        with (out/'video-only.m4s').open('wb') as f:
-            f.write(first);pos=1024
-            while pos<total:
-                end=min(pos+512*1024-1,total-1)
-                for attempt in range(3):
-                    try: body,_=part(pos,end);break
-                    except Exception:
-                        if attempt==2: raise
-                        time.sleep(attempt+1)
-                f.write(body);pos=end+1
+        last=None
+        for candidate in list(dict.fromkeys(candidates)):
+            try:
+                first,total=part(candidate,0,1023)
+                if total>100_000_000: raise RuntimeError('TRACK_OVER_100MB_TEST_LIMIT')
+                with (out/name).open('wb') as f:
+                    f.write(first);pos=1024
+                    while pos<total:
+                        end=min(pos+512*1024-1,total-1)
+                        for attempt in range(3):
+                            try: body,_=part(candidate,pos,end);break
+                            except Exception:
+                                if attempt==2: raise
+                                time.sleep(attempt+1)
+                        f.write(body);pos=end+1
+                return total
+            except Exception as e:
+                last=e
+                (out/name).unlink(missing_ok=True)
+        raise RuntimeError(f'{name} download failed: {type(last).__name__}')
+    if urls:
+        total=download_track(urls,'video-only.m4s')
         report.update({'video_total_bytes':total,'video_downloaded_bytes':(out/'video-only.m4s').stat().st_size,'video_complete':(out/'video-only.m4s').stat().st_size==total})
+    if audio_urls:
+        total=download_track(audio_urls,'audio-only.m4s')
+        report.update({'audio_total_bytes':total,'audio_downloaded_bytes':(out/'audio-only.m4s').stat().st_size,'audio_complete':(out/'audio-only.m4s').stat().st_size==total,'audio_downloaded':True})
     (out/'integration-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print('INTEGRATION_RESULT',json.dumps(report,ensure_ascii=False))
-    if not report['video_complete'] or not report['metadata_complete']: raise SystemExit(1)
+    if not report['video_complete'] or not report['metadata_complete'] or not report['audio_complete']: raise SystemExit(1)
 
 if __name__=='__main__':
     a=argparse.ArgumentParser();a.add_argument('url');a.add_argument('--output',default='output');args=a.parse_args();fetch(args.url,args.output)
