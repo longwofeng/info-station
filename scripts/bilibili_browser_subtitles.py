@@ -4,6 +4,37 @@ import json, re, argparse, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
+
+def protobuf_strings(data, depth=0):
+    """Extract UTF-8 strings from protobuf wire fields, without a schema."""
+    if depth>5: return []
+    def varint(pos):
+        value=0
+        for n in range(10):
+            if pos>=len(data): raise ValueError("TRUNCATED")
+            b=data[pos];pos+=1;value|=(b&127)<<(7*n)
+            if not b&128: return value,pos
+        raise ValueError("VARINT_OVERFLOW")
+    pos=0;found=[]
+    try:
+        while pos<len(data):
+            tag,pos=varint(pos);wire=tag&7
+            if wire==0: _,pos=varint(pos)
+            elif wire==1: pos+=8
+            elif wire==5: pos+=4
+            elif wire==2:
+                size,pos=varint(pos)
+                if size>len(data)-pos: break
+                chunk=data[pos:pos+size];pos+=size
+                try:
+                    s=chunk.decode("utf-8")
+                    if s.isprintable() and len(s)>2: found.append(s[:500])
+                except UnicodeDecodeError: pass
+                found+=protobuf_strings(chunk,depth+1)
+            else: break
+    except (ValueError,IndexError): pass
+    return list(dict.fromkeys(found))[:100]
+
 def probe(url, output):
     bvid=re.search(r'BV[0-9A-Za-z]{10}',url)
     if not bvid: raise ValueError("BVID_REQUIRED")
@@ -24,6 +55,7 @@ def probe(url, output):
                 entry["sha256"]=hashlib.sha256(body).hexdigest()
                 if "subtitle/web/view" in u:
                     (output/"subtitle-web-view.bin").write_bytes(body)
+                    entry["protobuf_strings"]=protobuf_strings(body)
                 data=json.loads(body)
                 entry["api_code"]=data.get("code")
                 sub=(data.get("data") or {}).get("subtitle") or {}
