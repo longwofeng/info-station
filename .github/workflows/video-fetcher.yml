@@ -79,6 +79,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
       - name: Resolve Bilibili share URL
         id: resolve
         env:
@@ -93,7 +95,8 @@ jobs:
           raw=os.environ['VIDEO_INPUT'] or Path('requests/video.txt').read_text().strip()
           import json
           event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-          changed=set(event.get('head_commit',{}).get('modified',[])+event.get('head_commit',{}).get('added',[]))
+          import subprocess
+          changed=subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines() if os.environ['GITHUB_EVENT_NAME']=='push' else []
           if 'requests/review.json' in changed:
               d=json.loads(Path('requests/review.json').read_text())
               raw=d['url']
