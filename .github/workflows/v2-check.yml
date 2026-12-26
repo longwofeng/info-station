@@ -1,0 +1,35 @@
+name: V2 check
+on:
+  push:
+    paths: ['.github/workflows/v2-check.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          nproc; free -h
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install pillow rapidocr-onnxruntime sherpa-onnx
+          ffmpeg -loglevel error -f lavfi -i "testsrc2=size=480x800:rate=15,drawtext=text=HELLO:fontsize=70:fontcolor=white:box=1:boxcolor=black" -t 5 test.mp4
+          for grid in 2x2 2x3 3x3 4x4; do
+            python scripts/enhanced_review.py test.mp4 "$grid" --grid "$grid" --start 1 --seconds 3 --fps 3
+          done
+          python scripts/enhanced_review.py test.mp4 read --ocr --seconds 2
+          cat read/ocr.json
+          curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
+          ls -R sherpa-*/test_wavs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: v2-check
+          path: |
+            ?x?/*.json
+            read/*.json
+            read/board*.jpg
+          retention-days: 1
