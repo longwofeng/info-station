@@ -1,0 +1,51 @@
+name: Bilibili 412 diagnostic
+on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-smoke-test.yml'
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Install yt-dlp
+        uses: AnimMouse/setup-yt-dlp@v3
+      - name: Compare short URL and resolved URL without downloading media
+        shell: bash
+        run: |
+          set +e
+          URL='https://b23.tv/C1HeaT1'
+          echo '=== curl HEAD (short URL; no redirect) ==='
+          curl -sS -I --max-time 15 "$URL" | head -n 18
+          echo '=== curl GET (short URL; follow redirects, discard body) ==='
+          curl -sS -L -o /dev/null --max-time 25 -w 'status=%{http_code} final_url=%{url_effective} redirects=%{num_redirects}\n' "$URL"
+          echo '=== yt-dlp short URL metadata ==='
+          yt-dlp --skip-download --no-playlist --print '%(id)s | %(title)s' "$URL" 2>&1 | tail -n 16
+          echo '=== yt-dlp short URL with browser-like headers metadata ==='
+          yt-dlp --skip-download --no-playlist --add-header 'User-Agent:Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' --add-header 'Referer:https://www.bilibili.com/' --print '%(id)s | %(title)s' "$URL" 2>&1 | tail -n 16
+          echo '=== yt-dlp full BV URL metadata ==='
+          yt-dlp --skip-download --no-playlist --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | tail -n 22
+          echo '=== curl full BV page ==='
+          curl -sS -L -o /dev/null --max-time 20 -w 'status=%{http_code} final_url=%{url_effective}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== curl with yt-dlp default User-Agent ==='
+          curl -sS -L -A 'Mozilla/5.0' -o /dev/null --max-time 20 -w 'status=%{http_code}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== yt-dlp verbose metadata with forced IPv4 ==='
+          yt-dlp -v --force-ipv4 --skip-download --no-playlist --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | grep -E 'Proxy map|Request Handlers|HTTP Error|User-Agent|Extracting|Downloading webpage|impersonate|Python|yt-dlp version|ERROR' | tail -n 25
+          echo '=== Python urllib GET (no media) ==='
+          python - <<'PY'
+          import urllib.request, urllib.error
+          url='https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          for agent in ['Python-urllib/3', 'Mozilla/5.0']:
+              req=urllib.request.Request(url,headers={'User-Agent':agent})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as res: print(agent, res.status, res.url)
+              except urllib.error.HTTPError as e: print(agent, e.code, e.url)
+              except Exception as e: print(agent, type(e).__name__, str(e)[:150])
+          PY
+          echo '=== curl explicit curl User-Agent ==='
+          curl -sS -L -A 'curl/8.0.1' -o /dev/null --max-time 20 -w 'status=%{http_code}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== yt-dlp with curl User-Agent metadata ==='
+          yt-dlp --skip-download --no-playlist --add-header 'User-Agent:curl/8.0.1' --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | tail -n 20
+          echo '=== diagnostic complete: no media downloaded ==='
