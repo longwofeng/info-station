@@ -1,4 +1,4 @@
-name: Bilibili video metadata read probe
+name: Bilibili integrated browser fetch validation
 on:
   push:
     paths:
@@ -7,73 +7,36 @@ on:
 permissions:
   contents: read
 jobs:
-  metadata:
+  integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
-      - name: Install browser
+      - uses: actions/checkout@v4
+      - name: Install Playwright and ffprobe
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Fetch video metadata using public API and browser fallback
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+      - name: Fetch metadata and video in one browser session
         run: |
-          mkdir -p output
-          cat > /tmp/metadata.py <<'PY'
-          import json, urllib.request, urllib.error, datetime
-          from playwright.sync_api import sync_playwright
-          bvid='BV1TxSjzPEn8'
-          api='https://api.bilibili.com/x/web-interface/view?bvid='+bvid
-          result={'bvid':bvid,'retrieved_at_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'attempts':[]}
-          def normalized(d,source):
-              if not isinstance(d,dict) or not d.get('title'): return None
-              owner=d.get('owner') or {}
-              stat=d.get('stat') or {}
-              return {'source':source,'bvid':d.get('bvid'),'title':d.get('title'),'description':d.get('desc'),'published_unix':d.get('pubdate'),'published_beijing':datetime.datetime.fromtimestamp(d['pubdate'],datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(d.get('pubdate'),(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':d.get('duration'),'cover_url':d.get('pic'),'views':stat.get('view'),'likes':stat.get('like')}
-          try:
-              req=urllib.request.Request(api,headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'})
-              with urllib.request.urlopen(req,timeout=15) as r:
-                  data=json.load(r)
-                  result['attempts'].append({'method':'direct_api','http_status':r.status,'api_code':data.get('code')})
-                  if data.get('code')==0: result['metadata']=normalized(data.get('data'),'direct_api')
-          except urllib.error.HTTPError as e: result['attempts'].append({'method':'direct_api','http_status':e.code})
-          except Exception as e: result['attempts'].append({'method':'direct_api','error_type':type(e).__name__})
-          if not result.get('metadata'):
-              try:
-                  with sync_playwright() as p:
-                      browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
-                      page=browser.new_page(locale='zh-CN')
-                      captured=[]
-                      def handle(r):
-                          try:
-                              if '/x/web-interface/view' in r.url and r.status==200:
-                                  data=r.json()
-                                  if data.get('code')==0: captured.append(data.get('data'))
-                          except Exception: pass
-                      page.on('response',handle)
-                      response=page.goto('https://www.bilibili.com/video/'+bvid,wait_until='domcontentloaded',timeout=45000)
-                      page.wait_for_timeout(2500)
-                      result['attempts'].append({'method':'browser','page_status':response.status if response else None,'api_responses':len(captured)})
-                      if captured: result['metadata']=normalized(captured[0],'browser_api_response')
-                      if not result.get('metadata'):
-                          embedded=None
-                          for _ in range(3):
-                              try:
-                                  embedded=page.evaluate("""() => {const x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo || null)}""")
-                                  break
-                              except Exception:
-                                  page.wait_for_timeout(700)
-                          result['metadata']=normalized(embedded,'browser_initial_state')
-                      browser.close()
-              except Exception as e: result['attempts'].append({'method':'browser','error_type':type(e).__name__,'message':str(e)[:120]})
-          with open('output/video-metadata.json','w') as f: json.dump(result,f,ensure_ascii=False,indent=2)
-          print('METADATA_RESULT',json.dumps(result,ensure_ascii=False))
-          if not result.get('metadata'): raise SystemExit(1)
+          python scripts/bilibili_browser_fetch.py 'https://www.bilibili.com/video/BV1TxSjzPEn8'
+          ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video-only.m4s > output/video-ffprobe.json
+          python - <<'PY'
+          import json
+          r=json.load(open('output/integration-report.json'))
+          m=json.load(open('output/video-metadata.json'))
+          f=json.load(open('output/video-ffprobe.json'))
+          assert r['video_complete'] and r['metadata_complete']
+          assert m['bvid']==r['bvid'] and m['title']
+          assert 'video' in [s['codec_type'] for s in f['streams']]
+          assert 'audio' not in [s['codec_type'] for s in f['streams']]
+          print('INTEGRATED_VIDEO_METADATA_PASS')
           PY
-          python /tmp/metadata.py
-      - name: Upload metadata report
+      - name: Upload integrated evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bilibili-video-metadata
-          path: output/video-metadata.json
+          name: bilibili-integrated-test
+          path: output/*
+          if-no-files-found: warn
           retention-days: 3
