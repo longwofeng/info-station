@@ -61,7 +61,7 @@ def fetch(url, out):
             req=urllib.request.Request(url,headers={**headers,'Range':f'bytes={start}-{end}'})
             with urllib.request.urlopen(req,timeout=30) as r:
                 body=r.read();cr=r.headers.get('Content-Range','')
-                m=re.fullmatch(r'bytes (\\d+)-(\\d+)/(\\d+)',cr)
+                m=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',cr)
                 if r.status!=206 or not m or int(m[1])!=start or int(m[2])!=end or len(body)!=end-start+1: raise RuntimeError('RANGE_INVALID')
                 return body,int(m[3])
         last=None
