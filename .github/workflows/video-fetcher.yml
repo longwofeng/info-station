@@ -14,31 +14,54 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve Bilibili share URL
+        id: resolve
+        env:
+          VIDEO_INPUT: ${{ inputs.video_url }}
+        run: |
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          from sys import path
+          path.insert(0,'scripts')
+          from bilibili_share_resolve import resolve
+          raw=os.environ['VIDEO_INPUT']
+          try:
+              result=resolve(raw)
+              url=result['canonical_url']
+              is_bili='true'
+          except ValueError:
+              if re.search(r'b23\\.tv|bili(?:22|23|33|2233)\\.cn|bilibili\\.com',raw,re.I): raise
+              url=raw;is_bili='false'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write('url='+url+'\\n')
+              f.write('is_bilibili='+is_bili+'\\n')
+          PY
       - name: Install yt-dlp and FFmpeg
         uses: AnimMouse/setup-yt-dlp@v3
       - name: Install Playwright for Bilibili
-        if: contains(inputs.video_url, 'bilibili.com/video/')
+        if: steps.resolve.outputs.is_bilibili == 'true'
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Download Bilibili video audio and metadata
-        if: contains(inputs.video_url, 'bilibili.com/video/')
+        if: steps.resolve.outputs.is_bilibili == 'true'
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.resolve.outputs.url }}
         run: |
           python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
           ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Fetch native Bilibili AI subtitles (no ASR)
-        if: contains(inputs.video_url, 'bilibili.com/video/')
+        if: steps.resolve.outputs.is_bilibili == 'true'
         continue-on-error: true
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.resolve.outputs.url }}
         run: python scripts/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
-        if: ${{ !contains(inputs.video_url, 'bilibili.com/video/') }}
+        if: ${{ !steps.resolve.outputs.is_bilibili == 'true' }}
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.resolve.outputs.url }}
         shell: bash
         run: |
           mkdir -p output
