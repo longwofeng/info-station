@@ -44,4 +44,8 @@ jobs:
               except urllib.error.HTTPError as e: print(agent, e.code, e.url)
               except Exception as e: print(agent, type(e).__name__, str(e)[:150])
           PY
+          echo '=== curl explicit curl User-Agent ==='
+          curl -sS -L -A 'curl/8.0.1' -o /dev/null --max-time 20 -w 'status=%{http_code}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== yt-dlp with curl User-Agent metadata ==='
+          yt-dlp --skip-download --no-playlist --add-header 'User-Agent:curl/8.0.1' --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | tail -n 20
           echo '=== diagnostic complete: no media downloaded ==='
