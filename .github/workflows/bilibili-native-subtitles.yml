@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/bilibili-native-subtitles.yml'
       - 'scripts/bilibili_native_subtitles.py'
+      - 'scripts/bilibili_browser_subtitles.py'
   workflow_dispatch:
     inputs:
       video_url:
@@ -18,10 +19,16 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - name: Install browser
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
       - name: Probe native subtitles (no ASR)
         env:
           VIDEO_URL: ${{ inputs.video_url || 'https://www.bilibili.com/video/BV1TxSjzPEn8' }}
-        run: python scripts/bilibili_native_subtitles.py "$VIDEO_URL"
+        run: |
+          python scripts/bilibili_native_subtitles.py "$VIDEO_URL"
+          python scripts/bilibili_browser_subtitles.py "$VIDEO_URL"
       - name: Upload subtitle evidence
         if: always()
         uses: actions/upload-artifact@v4
