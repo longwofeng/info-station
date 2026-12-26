@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Observe native Bilibili subtitle loading inside Playwright. No ASR or OCR."""
-import json, re, argparse
+import json, re, argparse, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 
@@ -17,7 +17,14 @@ def probe(url, output):
             if not any(s in u for s in ("player/wbi/v2","player/v2","subtitle/web/view","/dm/view","aisubtitle.hdslb.com")): return
             entry={"url_path":u.split("?")[0],"http_status":response.status}
             try:
-                data=response.json()
+                entry["content_type"]=response.headers.get("content-type")
+                body=response.body()
+                entry["bytes"]=len(body)
+                entry["prefix_hex"]=body[:48].hex()
+                entry["sha256"]=hashlib.sha256(body).hexdigest()
+                if "subtitle/web/view" in u:
+                    (output/"subtitle-web-view.bin").write_bytes(body)
+                data=json.loads(body)
                 entry["api_code"]=data.get("code")
                 sub=(data.get("data") or {}).get("subtitle") or {}
                 tracks=sub.get("subtitles") or []
@@ -54,6 +61,9 @@ def probe(url, output):
                 except Exception:
                     page.wait_for_timeout(700)
             result["subtitle_ui_candidates"]=result.get("subtitle_ui_candidates",0)
+            try:
+                result["subtitle_ui_elements"]=page.locator('[class*="subtitle"],[aria-label*="字幕"],[title*="字幕"]').evaluate_all("(els) => els.slice(0,8).map(e => ({tag:e.tagName,cls:String(e.className).slice(0,140),title:e.title,aria:e.getAttribute('aria-label'),text:e.innerText?.slice(0,80)}))")
+            except Exception as e: result["ui_error"]=str(e)[:120]
             try:
                 result["page_title"]=page.title()
             except Exception: pass
