@@ -40,6 +40,7 @@ KEY_PAIRS = [
 
 def rebuild_subtitle_url(raw):
     if not raw:return None
+    if raw.startswith("https://subtitle.bilibili.com/"):raw=raw[6:]
     if raw.startswith('//aisubtitle.hdslb.com/'):
         return 'https:'+raw
     if not raw.startswith('//subtitle.bilibili.com/'):
@@ -58,7 +59,9 @@ def rebuild_subtitle_url(raw):
     return None
 
 def diagnose_url(raw):
-    if not raw or not raw.startswith("//subtitle.bilibili.com/"):return []
+    if not raw:return []
+    if raw.startswith("https://subtitle.bilibili.com/"):raw=raw[6:]
+    if not raw.startswith("//subtitle.bilibili.com/"):return []
     from urllib.parse import unquote_to_bytes
     path=unquote_to_bytes(raw.split("/",3)[-1].split("?",1)[0]).decode("latin-1")
     out=[]
