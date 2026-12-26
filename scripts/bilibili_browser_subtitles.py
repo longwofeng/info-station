@@ -128,7 +128,35 @@ def probe(url, output):
             except Exception: pass
             page.wait_for_timeout(2500)
         except Exception as e: result["error"]=str(e)[:250]
+        for t in result["tracks"][:3]:
+            u=t.get("url")
+            if not u:continue
+            try:
+                from urllib.parse import urlsplit
+                if urlsplit(u).hostname!="subtitle.bilibili.com":raise ValueError("unexpected subtitle host")
+                r=page.request.get(u,timeout=12000)
+                t["fetch_status"]=r.status
+                t["fetch_type"]=r.headers.get("content-type")
+                b=r.body();t["fetch_bytes"]=len(b)
+                try:
+                    data=json.loads(b)
+                    cues=data.get("body")
+                    if isinstance(cues,list) and cues:
+                        (output/("subtitle-"+t["language"]+".json")).write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+                        t["cue_count"]=len(cues)
+                        t["sample_cues"]=cues[:3]
+                except (ValueError,TypeError):pass
+            except Exception as e:t["fetch_error"]=str(e)[:100]
         browser.close()
+    for t in result["tracks"][:3]:
+        u=t.get("url")
+        if not u:continue
+        try:
+            from urllib.parse import urlsplit
+            host=urlsplit(u).hostname
+            if host!="subtitle.bilibili.com":raise ValueError("unexpected subtitle host")
+            pass
+        except Exception as e:t["fetch_error"]=type(e).__name__
     for t in result["tracks"]:
         if "url" in t:
             t["url_present"]=bool(t.pop("url"))
