@@ -3,7 +3,7 @@
 import json, re, argparse, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from bilibili_protobuf_subtitles import decode_tracks, wire
+from bilibili_protobuf_subtitles import decode_tracks, wire, rebuild_subtitle_url
 
 
 def protobuf_strings(data, depth=0):
@@ -133,8 +133,10 @@ def probe(url, output):
             if not u:continue
             try:
                 from urllib.parse import urlsplit
-                if urlsplit(u).hostname!="subtitle.bilibili.com":raise ValueError("unexpected subtitle host")
-                r=page.request.get(u,timeout=12000)
+                final_url=rebuild_subtitle_url(u)
+                t["url_rebuilt"]=bool(final_url)
+                if not final_url or urlsplit(final_url).hostname!="aisubtitle.hdslb.com":raise ValueError("unresolved CDN URL")
+                r=page.request.get(final_url,timeout=12000)
                 t["fetch_status"]=r.status
                 t["fetch_type"]=r.headers.get("content-type")
                 b=r.body();t["fetch_bytes"]=len(b)
