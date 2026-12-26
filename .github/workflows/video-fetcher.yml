@@ -82,11 +82,36 @@ jobs:
             ffmpeg -loglevel error -ss "$(awk "BEGIN{print $d*$p/100}")" -i output/video.mp4 -frames:v 1 -vf scale=960:-2 output/frames/$p.jpg
             test -s output/frames/$p.jpg
           done
+      - name: Download optional Bilibili cover
+        if: env.is_bilibili == 'true'
+        continue-on-error: true
+        run: |
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          root = Path("output")
+          url = json.loads((root / "video-metadata.json").read_text()).get("cover_url")
+          if not url:
+              print("No cover URL supplied")
+              raise SystemExit(0)
+          u = urlsplit(url)
+          if u.scheme not in ("", "http", "https") or not (u.hostname or "").endswith(".hdslb.com") or u.username or u.port:
+              raise ValueError("Unexpected cover URL")
+          src = u._replace(scheme="https").geturl()
+          subprocess.run(["curl", "-fsS", "--max-time", "12", "--max-filesize", "10485760",
+                          "-o", "cover.tmp", "--", src], check=True)
+          subprocess.run(["ffmpeg", "-v", "error", "-i", "cover.tmp", "-frames:v", "1",
+                          "-q:v", "2", "cover.jpg"], check=True)
+          Path("cover.jpg").replace(root / "cover.jpg")
+          PY
       - uses: actions/upload-artifact@v4
         if: env.is_bilibili == 'true'
         with:
           name: review
           path: |
+            output/video-metadata.json
+            output/cover.jpg
             output/frames/*.jpg
             output/subtitles/**/*.srt
           retention-days: 1
