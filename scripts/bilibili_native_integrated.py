@@ -36,8 +36,8 @@ def download(url,output):
                 a,b=float(cue["from"]),float(cue["to"])
                 if a<0 or b<=a or b>86400:raise ValueError("INVALID_TIMING")
                 cues.append({"from":a,"to":b,"content":str(cue.get("content",""))})
-            srt="\\n\\n".join(f"{i}\\n{stamp(c['from'])} --> {stamp(c['to'])}\\n{c['content']}" for i,c in enumerate(cues,1))
-            (out/("subtitle-"+language+".srt")).write_text(srt+"\\n",encoding="utf-8")
+            srt="\n\n".join(f"{i}\n{stamp(c['from'])} --> {stamp(c['to'])}\n{c['content']}" for i,c in enumerate(cues,1))
+            (out/("subtitle-"+language+".srt")).write_text(srt+"\n",encoding="utf-8")
             report["languages"][language]={"status":"DOWNLOADED","cue_count":len(cues),"sample":cues[:2]}
         if report["languages"]:report["status"]="NATIVE_SUBTITLES_DOWNLOADED"
         elif observed.get("tracks"):report["status"]="TRACKS_ONLY"
