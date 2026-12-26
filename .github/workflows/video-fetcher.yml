@@ -29,6 +29,12 @@ jobs:
           python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
           ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
+      - name: Fetch native Bilibili AI subtitles (no ASR)
+        if: contains(inputs.video_url, 'bilibili.com/video/')
+        continue-on-error: true
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: python scripts/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
         if: ${{ !contains(inputs.video_url, 'bilibili.com/video/') }}
         env:
@@ -46,5 +52,7 @@ jobs:
             output/video-metadata.json
             output/integration-report.json
             output/video-ffprobe.json
+            output/subtitles/*.json
+            output/subtitles/*.srt
           if-no-files-found: error
           retention-days: 7
