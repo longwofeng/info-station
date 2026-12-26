@@ -1,0 +1,29 @@
+name: YouTube cloud download smoke test
+on:
+  push:
+    paths:
+      - '.github/workflows/youtube-smoke-test.yml'
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install yt-dlp and FFmpeg
+        uses: AnimMouse/setup-yt-dlp@v3
+      - name: Download public Creative Commons YouTube sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          yt-dlp --no-playlist -f 'best[ext=mp4]/best' --merge-output-format mp4 --max-filesize 30M -o 'output/video.%(ext)s' -- 'https://www.youtube.com/watch?v=jNQXAC9IVRw'
+          ls -lh output/
+          test -n "$(find output -maxdepth 1 -type f -name '*.mp4' -print -quit)"
+      - name: Upload MP4 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: youtube-cloud-smoke-mp4
+          path: output/*.mp4
+          if-no-files-found: error
+          retention-days: 7
