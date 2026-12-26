@@ -115,6 +115,9 @@ def probe(url, output):
             page.wait_for_timeout(2500)
         except Exception as e: result["error"]=str(e)[:250]
         browser.close()
+    for t in result["tracks"]:
+        if "url" in t:
+            t["url_present"]=bool(t.pop("url"))
     result["status"]="SUBTITLE_BODY_CAPTURED" if (output/"browser-subtitle.json").exists() else ("TRACKS_FOUND" if result["tracks"] else "NO_SUBTITLE_OBSERVED")
     (output/"browser-subtitle-report.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     print("BROWSER_SUBTITLE_RESULT",json.dumps(result,ensure_ascii=False))
