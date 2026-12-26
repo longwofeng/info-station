@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p review
-          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' https://b23.tv/T1L2NPy > location
+          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' https://b23.tv/McdNRA1 > location
           python - <<'PY' > url
           import re,sys
           s=open('location').read()
@@ -32,7 +32,7 @@ jobs:
           f=output/video-only.m4s
           d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
           echo "duration=$d"
-          for p in 3 12 22 35 54 82; do
+          for p in 4 20 40 60 78 94; do
             ffmpeg -loglevel error -ss "$(awk "BEGIN{print $d*$p/100}")" -i "$f" -frames:v 1 -vf scale=640:-2 review/$p.jpg
           done
       - uses: actions/upload-artifact@v4
