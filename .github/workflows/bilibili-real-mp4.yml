@@ -40,7 +40,8 @@ jobs:
           output='output/bilibili_BV1TxSjzPEn8.mp4'
           for i,url in enumerate(urls[:3]):
               p=subprocess.run(['curl','-sS','-L','--max-time','30','--max-filesize','60000000','-A',ua,'-H','Referer: https://www.bilibili.com/','-w','%{http_code}','-o',output,'--',url],capture_output=True)
-              status=p.stdout.decode('ascii',errors='replace').strip()\n              if p.returncode==0 and status=='200' and os.path.exists(output) and os.path.getsize(output)>1000:
+              status=p.stdout.decode('ascii',errors='replace').strip()
+              if p.returncode==0 and status=='200' and os.path.exists(output) and os.path.getsize(output)>1000:
                   print('MEDIA_DOWNLOAD_PASS bytes='+str(os.path.getsize(output))+' mirror='+str(i),flush=True)
                   break
               print('MEDIA_ATTEMPT_FAILED mirror='+str(i)+' rc='+str(p.returncode)+' http='+status,flush=True)
