@@ -57,6 +57,17 @@ def rebuild_subtitle_url(raw):
             return 'https://aisubtitle.hdslb.com'+quote(suffix,safe='/._-~')+('?' +query if sep else '')
     return None
 
+def diagnose_url(raw):
+    if not raw or not raw.startswith("//subtitle.bilibili.com/"):return []
+    from urllib.parse import unquote_to_bytes
+    path=unquote_to_bytes(raw.split("/",3)[-1].split("?",1)[0]).decode("latin-1")
+    out=[]
+    for prefix,key in KEY_PAIRS:
+        key+="bilibili"
+        decoded="".join(chr(ord(ch)^ord(key[i%len(key)])) for i,ch in enumerate(path))
+        out.append({"match":decoded.startswith(prefix),"decoded_prefix_hex":decoded[:24].encode("latin-1").hex(),"expected_prefix_hex":prefix[:24].encode("latin-1").hex()})
+    return out
+
 def decode_tracks(blob):
     """Conservative recursive discovery: language + subtitle URL must share a message."""
     found=[]
