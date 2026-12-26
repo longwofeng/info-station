@@ -85,6 +85,14 @@ def probe(url, output):
                 result["aid"]=initial.get("aid")
                 result["cid"]=initial.get("cid")
                 result["initial_subtitle"]=initial.get("subtitle")
+            # Browser-context request: same origin/referrer as player, no credentials.
+            if initial:
+                try:
+                    apiurl="https://api.bilibili.com/x/v2/subtitle/web/view?aid="+str(initial["aid"])+"&cid="+str(initial["cid"])+"&type=1"
+                    res=page.request.get(apiurl,headers={"Referer":"https://www.bilibili.com/video/"+bvid.group()},timeout=12000)
+                    body=res.body()
+                    result["manual_subtitle_probe"]={"status":res.status,"content_type":res.headers.get("content-type"),"bytes":len(body),"protobuf_strings":protobuf_strings(body)}
+                except Exception as e: result["manual_subtitle_error"]=str(e)[:200]
             # Observe actual player UI, without guessing whether CC exists.
             for attempt in range(5):
                 try:
