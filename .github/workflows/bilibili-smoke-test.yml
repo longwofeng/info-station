@@ -29,4 +29,19 @@ jobs:
           yt-dlp --skip-download --no-playlist --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | tail -n 22
           echo '=== curl full BV page ==='
           curl -sS -L -o /dev/null --max-time 20 -w 'status=%{http_code} final_url=%{url_effective}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== curl with yt-dlp default User-Agent ==='
+          curl -sS -L -A 'Mozilla/5.0' -o /dev/null --max-time 20 -w 'status=%{http_code}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          echo '=== yt-dlp verbose metadata with forced IPv4 ==='
+          yt-dlp -v --force-ipv4 --skip-download --no-playlist --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | grep -E 'Proxy map|Request Handlers|HTTP Error|User-Agent|Extracting|Downloading webpage|impersonate|Python|yt-dlp version|ERROR' | tail -n 25
+          echo '=== Python urllib GET (no media) ==='
+          python - <<'PY'
+          import urllib.request, urllib.error
+          url='https://www.bilibili.com/video/BV1TxSjzPEn8/'
+          for agent in ['Python-urllib/3', 'Mozilla/5.0']:
+              req=urllib.request.Request(url,headers={'User-Agent':agent})
+              try:
+                  with urllib.request.urlopen(req,timeout=15) as res: print(agent, res.status, res.url)
+              except urllib.error.HTTPError as e: print(agent, e.code, e.url)
+              except Exception as e: print(agent, type(e).__name__, str(e)[:150])
+          PY
           echo '=== diagnostic complete: no media downloaded ==='
