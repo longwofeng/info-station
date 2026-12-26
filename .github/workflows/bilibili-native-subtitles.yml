@@ -1,5 +1,9 @@
 name: Bilibili native subtitle probe
 on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-native-subtitles.yml'
+      - 'scripts/bilibili_native_subtitles.py'
   workflow_dispatch:
     inputs:
       video_url:
