@@ -168,7 +168,7 @@ def probe(url, output):
     for t in result["tracks"]:
         if "url" in t:
             t["url_present"]=bool(t.pop("url"))
-    result["status"]="SUBTITLE_BODY_CAPTURED" if (output/"browser-subtitle.json").exists() else ("TRACKS_FOUND" if result["tracks"] else "NO_SUBTITLE_OBSERVED")
+    result["status"]="SUBTITLE_BODY_CAPTURED" if any(t.get("cue_count",0)>0 for t in result["tracks"]) or (output/"browser-subtitle.json").exists() else ("TRACKS_FOUND" if result["tracks"] else "NO_SUBTITLE_OBSERVED")
     (output/"browser-subtitle-report.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
     print("BROWSER_SUBTITLE_RESULT",json.dumps(result,ensure_ascii=False))
 if __name__=="__main__":
