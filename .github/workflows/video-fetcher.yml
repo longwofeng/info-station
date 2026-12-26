@@ -21,13 +21,13 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Download Bilibili video track and metadata
+      - name: Download Bilibili video audio and metadata
         if: contains(inputs.video_url, 'bilibili.com/video/')
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: |
           python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
-          ffmpeg -hide_banner -loglevel error -i output/video-only.m4s -c:v copy -an -movflags +faststart output/video.mp4
+          ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Download other public video URLs with yt-dlp
         if: ${{ !contains(inputs.video_url, 'bilibili.com/video/') }}
