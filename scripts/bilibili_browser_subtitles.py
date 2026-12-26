@@ -34,13 +34,29 @@ def probe(url, output):
             nav=page.goto("https://www.bilibili.com/video/"+bvid.group(),wait_until="domcontentloaded",timeout=45000)
             result["page_status"]=nav.status if nav else None
             page.wait_for_timeout(4000)
-            initial=page.evaluate("() => window.__INITIAL_STATE__?.videoData || null")
+            initial=None
+            for attempt in range(6):
+                try:
+                    initial=page.evaluate("() => window.__INITIAL_STATE__?.videoData || null")
+                    if initial: break
+                except Exception:
+                    pass
+                page.wait_for_timeout(700)
             if initial:
                 result["aid"]=initial.get("aid")
                 result["cid"]=initial.get("cid")
                 result["initial_subtitle"]=initial.get("subtitle")
             # Observe actual player UI, without guessing whether CC exists.
-            result["subtitle_ui_candidates"]=page.locator('[class*="subtitle"],[aria-label*="字幕"],[title*="字幕"]').count()
+            for attempt in range(5):
+                try:
+                    result["subtitle_ui_candidates"]=page.locator('[class*="subtitle"],[aria-label*="字幕"],[title*="字幕"]').count()
+                    break
+                except Exception:
+                    page.wait_for_timeout(700)
+            result["subtitle_ui_candidates"]=result.get("subtitle_ui_candidates",0)
+            try:
+                result["page_title"]=page.title()
+            except Exception: pass
             page.wait_for_timeout(2500)
         except Exception as e: result["error"]=str(e)[:250]
         browser.close()
