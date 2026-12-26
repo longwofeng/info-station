@@ -1,0 +1,41 @@
+name: Bilibili yt-dlp upstream fix validation
+on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-ytdlp-validation.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Install current upstream yt-dlp and FFmpeg
+        run: |
+          python -m pip install --upgrade 'yt-dlp>=2026.12.12'
+          yt-dlp --version
+          ffmpeg -version | head -n 1
+      - name: Download and verify actual Bilibili MP4
+        shell: bash
+        run: |
+          mkdir -p output
+          yt-dlp --verbose --no-playlist --no-progress --retries 2 --fragment-retries 2 --socket-timeout 20 --merge-output-format mp4 -f 'bv*+ba/b' -o 'output/bilibili.%(ext)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8'
+          test -s output/bilibili.mp4
+          ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/bilibili.mp4 | tee output/ffprobe.json
+          python - <<'PY'
+          import json
+          p=json.load(open('output/ffprobe.json'))
+          types={x['codec_type'] for x in p['streams']}
+          assert {'video','audio'} <= types, f'Expected both audio and video, got {types}'
+          assert float(p['format']['duration'])>1
+          print('FINAL_MP4_PASS',p['format']['size'],'bytes')
+          PY
+      - name: Upload validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bilibili-ytdlp-validation
+          path: output/*
+          if-no-files-found: warn
+          retention-days: 3
