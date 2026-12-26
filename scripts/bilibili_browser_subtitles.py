@@ -3,6 +3,7 @@
 import json, re, argparse, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
+from bilibili_protobuf_subtitles import decode_tracks
 
 
 def protobuf_strings(data, depth=0):
@@ -56,7 +57,10 @@ def probe(url, output):
                 entry["sha256"]=hashlib.sha256(body).hexdigest()
                 if "subtitle/web/view" in u:
                     (output/"subtitle-web-view.bin").write_bytes(body)
-                    entry["protobuf_strings"]=protobuf_strings(body)
+                    decoded=decode_tracks(body)
+                    entry["protobuf_track_count"]=len(decoded)
+                    entry["protobuf_languages"]=[t["language"] for t in decoded]
+                    result["tracks"].extend(decoded)
                 data=json.loads(body)
                 entry["api_code"]=data.get("code")
                 sub=(data.get("data") or {}).get("subtitle") or {}
