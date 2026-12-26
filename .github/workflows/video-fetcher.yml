@@ -9,6 +9,26 @@ on:
         description: 'Public video URL (visible in public workflow history)'
         required: true
         type: string
+      grid:
+        type: choice
+        options: ['off', auto, 3x3, 4x4, 2x3, 2x2]
+        default: 'off'
+      fps:
+        type: choice
+        options: ['0.5','1','2','3','5','10']
+        default: '1'
+      start:
+        type: number
+        default: 0
+      seconds:
+        type: number
+        default: 30
+      ocr:
+        type: boolean
+        default: false
+      speech:
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -147,6 +167,28 @@ jobs:
                           "-q:v", "2", "cover.jpg"], check=True)
           Path("cover.jpg").replace(root / "cover.jpg")
           PY
+      - name: Optional clip boards and independent text tracks
+        if: github.event_name == 'workflow_dispatch' && inputs.grid != 'off' && env.is_bilibili == 'true'
+        continue-on-error: true
+        env:
+          GRID: ${{ inputs.grid }}
+          FPS: ${{ inputs.fps }}
+          START: ${{ inputs.start }}
+          LENGTH: ${{ inputs.seconds }}
+          OCR: ${{ inputs.ocr }}
+          SPEECH: ${{ inputs.speech }}
+        run: |
+          python -m pip install pillow
+          args=()
+          if [[ "$OCR" == true ]]; then
+            if python -m pip install rapidocr-onnxruntime; then args+=(--ocr); else echo "::warning::OCR unavailable"; fi
+          fi
+          python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}" || echo "::warning::Visual enhancement incomplete"
+          if [[ "$SPEECH" == true && -s output/enhanced/index.json ]]; then
+            python -m pip install sherpa-onnx numpy
+            curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
+            python scripts/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
+          fi
       - uses: actions/upload-artifact@v4
         if: env.is_bilibili == 'true'
         with:
@@ -155,6 +197,8 @@ jobs:
             output/video-metadata.json
             output/cover.jpg
             output/frames/*.jpg
+            output/enhanced/board-*.jpg
+            output/enhanced/*.json
             output/subtitles/**/*.srt
           retention-days: 5
       - name: Upload video and available metadata
