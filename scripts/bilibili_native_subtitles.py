@@ -45,13 +45,13 @@ def probe(url, output):
         if not cid or not aid:
             raise RuntimeError("AID_CID_MISSING")
         result.update({"aid": aid, "cid": cid, "title": data.get("title")})
-        player = api("/x/player/wbi/v2", {"aid": aid, "cid": cid})
-        result["player_code"] = player.get("code")
+        player = api("/x/v2/dm/view", {"aid": aid, "oid": cid, "type": 1})
+        result["dm_view_code"] = player.get("code")
         if player.get("code") != 0:
             result["status"] = "API_RESTRICTED"
         else:
             player_data = player.get("data") or {}
-            result["need_login_subtitle"] = bool(player_data.get("need_login_subtitle"))
+            result["need_login_subtitle"] = False
             tracks = (player_data.get("subtitle") or {}).get("subtitles") or []
             if not tracks:
                 result["status"] = "LOGIN_REQUIRED" if result["need_login_subtitle"] else "NO_TRACK_EXPOSED"
@@ -65,7 +65,7 @@ def probe(url, output):
                         if subtitle_url.startswith("//"):
                             subtitle_url = "https:" + subtitle_url
                         parsed = urllib.parse.urlparse(subtitle_url)
-                        if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname == "bilibili.com" or parsed.hostname.endswith(".bilibili.com") or parsed.hostname == "bilivideo.com" or parsed.hostname.endswith(".bilivideo.com")):
+                        if parsed.scheme != "https" or not parsed.hostname or not (parsed.hostname == "bilibili.com" or parsed.hostname.endswith(".bilibili.com") or parsed.hostname == "bilivideo.com" or parsed.hostname.endswith(".bilivideo.com") or parsed.hostname == "hdslb.com" or parsed.hostname.endswith(".hdslb.com")):
                             raise RuntimeError("SUBTITLE_HOST_REJECTED")
                         subtitle = get_json(subtitle_url)
                         cues = []
