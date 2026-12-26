@@ -31,6 +31,32 @@ def wire(data):
         out.append((num,kind,v))
     return out
 
+# XOR path reconstruction documented by Rx12453345/dsh-bilibili-pro (lib/subtitle-url.js).
+# The player maps opaque subtitle.bilibili.com paths to aisubtitle.hdslb.com.
+KEY_PAIRS = [
+    ('nP](wOFRvU.+<fjS{jn-!$D|Dz&" ,zT\x60'.replace('" ,','",'), '=CFxYRn{.y|uVyO$uh&sikph?N.ilF/'),
+    ('Bn"q~|albg@]Go~ACgyDvKnd+)_D}^&J?', "Cu~L!xs~f^&r@'vh=q]q{eeng*sEg^kp#J"),
+]
+
+def rebuild_subtitle_url(raw):
+    if not raw:return None
+    if raw.startswith('//aisubtitle.hdslb.com/'):
+        return 'https:'+raw
+    if not raw.startswith('//subtitle.bilibili.com/'):
+        return None
+    from urllib.parse import unquote, quote
+    path_and_query=raw[len('//subtitle.bilibili.com/'):]
+    path,sep,query=path_and_query.partition('?')
+    path=unquote(path)
+    for prefix,key in KEY_PAIRS:
+        key+='bilibili'
+        decoded=''.join(chr(ord(ch)^ord(key[i%len(key)])) for i,ch in enumerate(path))
+        if decoded.startswith(prefix):
+            suffix=decoded[len(prefix):]
+            if not suffix.startswith('/'):suffix='/'+suffix
+            return 'https://aisubtitle.hdslb.com'+quote(suffix,safe='/._-~')+('?' +query if sep else '')
+    return None
+
 def decode_tracks(blob):
     """Conservative recursive discovery: language + subtitle URL must share a message."""
     found=[]
