@@ -4,7 +4,7 @@ import numpy as np
 import sherpa_onnx
 video,model,out,start,seconds=sys.argv[1:]
 start,seconds=int(start),int(seconds)
-if start<0 or not 1<=seconds<=360: raise ValueError('invalid interval')
+if start<0 or seconds<1: raise ValueError('invalid interval')
 root=Path(model)
 r=sherpa_onnx.OfflineRecognizer.from_sense_voice(model=str(root/'model.int8.onnx'),tokens=str(root/'tokens.txt'),num_threads=2,use_itn=True)
 cues=[]

@@ -12,15 +12,41 @@ def main():
     p.add_argument('--start',type=int,default=0)
     p.add_argument('--grid',choices=['auto','2x2','2x3','3x3','4x4'],default='auto')
     p.add_argument('--seconds',type=int,default=60)
+    p.add_argument('--global-scan',action='store_true')
     a=p.parse_args()
-    if not 1<=a.seconds<=360 or a.seconds*a.fps>360: p.error('select a shorter clip or lower fps')
+    probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_entries','stream=codec_type,duration:format=duration','-of','json',a.video]))
+    stream=next(x for x in probe['streams'] if x['codec_type']=='video')
+    duration=float(stream.get('duration',probe['format']['duration']))
+    if a.global_scan:
+        a.start=0
+        a.seconds=duration
+    if not a.global_scan and (not 1<=a.seconds<=360 or a.seconds*a.fps>360): p.error('select a shorter clip or lower fps')
     grid=a.grid if a.grid!='auto' else ('4x4' if a.seconds*a.fps>90 or Path(a.video).stat().st_size>=50*1024**2 else '3x3')
     cols,rows=map(int,grid.split('x'))
     n=cols*rows
     if a.start<0: p.error('negative start')
     a.out.mkdir(parents=True)
-    subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-t',str(a.seconds),'-vf',f'fps={a.fps},scale=1080:1080:force_original_aspect_ratio=decrease','-frames:v','360',str(a.out/'f%04d.jpg')],check=True)
-    frames=sorted(a.out.glob('f*.jpg'))
+    rate=a.fps
+    stats={}
+    filters=[f'fps={rate}:round=up']
+    if a.global_scan:
+        from adaptive import select
+        rate,count,visual,words=select(a.video,a.start,a.seconds,rate,a.ocr)
+        stats=dict(inspected=count,visual=len(visual),ocr_candidates=len(words))
+        ids=sorted(set(visual+words))
+        if not ids: raise ValueError('empty video')
+        filters=[f'fps={rate}:round=up',"select='"+'+'.join(f'eq(n,{i})' for i in ids)+"'"]
+    size=800 if a.global_scan and not a.ocr else 1080
+    filters.append(f'scale={size}:{size}:force_original_aspect_ratio=decrease')
+    vf=a.out/'filters.txt'
+    vf.write_text(','.join(filters))
+    subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-filter_script:v',str(vf),'-vsync','0','-frames:v',str(len(ids) if a.global_scan else int(a.seconds*rate)),str(a.out/'f%06d.jpg')],check=True)
+    files=sorted(a.out.glob('f*.jpg'))
+    if not a.global_scan:
+        ids=visual=words=list(range(len(files)))
+    by_id=dict(zip(ids,files,strict=True))
+    frames=[by_id[i] for i in visual]
+    times_all=[round(a.start+i/rate,3) for i in visual]
     if not frames: raise ValueError('empty clip')
     with Image.open(frames[0]) as img:
         ratio=img.width/img.height
@@ -30,10 +56,10 @@ def main():
             elif ratio<1/1.2: grid='5x3' if dense else '4x2'
             cols,rows=map(int,grid.split('x'))
             n=cols*rows
-        factor=min(2048/(cols*img.width),1920/(rows*img.height))
+        factor=min(1 if a.global_scan else 10,2048/(cols*img.width),1920/(rows*img.height))
         w,h=max(1,int(img.width*factor)),max(1,int(img.height*factor))
     font=ImageFont.truetype('DejaVuSans.ttf',24)
-    meta=dict(aspect=ratio,requested=a.grid,grid=grid,fps=a.fps,start=a.start,frames=len(frames),pages=[])
+    meta=dict(aspect=ratio,requested=a.grid,grid=grid,fps=rate,mode="L2" if a.global_scan else "L3",stats=stats,end=min(duration,a.start+a.seconds),start=a.start,frames=len(frames),pages=[])
     for i in range(0,len(frames),n):
         sheet=Image.new('RGB',(cols*w,rows*(h+32)))
         draw=ImageDraw.Draw(sheet)
@@ -42,26 +68,29 @@ def main():
             x,y=j%cols*w,j//cols*(h+32)
             with Image.open(path) as im:
                 sheet.paste(im.resize((w,h)),(x,y))
-            times.append(round(a.start+(i+j)/a.fps,3))
+            times.append(times_all[i+j])
             draw.text((x+4,y+h),f'{times[-1]:.3f}s',font=font,fill='white')
         name=f'board-{i//n:03}.jpg'
-        sheet.save(a.out/name,quality=90)
+        sheet.save(a.out/name,quality=78 if a.global_scan else 90)
         meta['pages'].append(dict(file=name,times=times))
     (a.out/'index.json').write_text(json.dumps(meta))
     if a.ocr:
         from rapidocr_onnxruntime import RapidOCR
         engine=RapidOCR()
         cues=[]
-        for i,path in enumerate(frames):
+        for i in words:
+            path=by_id[i]
             rows,_=engine(str(path))
             line=' '.join(r[1] for r in rows or [])
-            t=a.start+i/a.fps
+            t=a.start+i/rate
+            end=min(duration,t+1/rate)
             if line:
                 if cues and cues[-1]['text']==line and abs(cues[-1]['end']-t)<0.001:
-                    cues[-1]['end']=t+1/a.fps
+                    cues[-1]['end']=end
                 else:
-                    cues.append(dict(start=t,end=t+1/a.fps,text=line))
+                    cues.append(dict(start=t,end=end,text=line))
         (a.out/'ocr.json').write_text(json.dumps(cues,ensure_ascii=False),encoding='utf8')
-    for path in frames: path.unlink()
+    for path in files: path.unlink()
+    vf.unlink()
 
 if __name__=='__main__': main()

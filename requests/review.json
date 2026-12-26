@@ -1,9 +1,5 @@
 {
   "url": "https://b23.tv/3J33Pxk",
-  "grid": "auto",
-  "start": 28,
-  "seconds": 6,
-  "fps": 2,
-  "ocr": true,
-  "speech": true
+  "level": "L2",
+  "ocr": true
 }

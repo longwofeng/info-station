@@ -75,6 +75,9 @@ jobs:
           print('After expiry:',total,'bytes; pressure cleanup:',freed,'bytes')
           PY
   fetch:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -100,6 +103,12 @@ jobs:
           if 'requests/review.json' in changed:
               d=json.loads(Path('requests/review.json').read_text())
               raw=d['url']
+              level=d.get('level','L3')
+              reuse=str(d.get('reuse_run',''))
+              if level not in ('L2','L3') or (reuse and not re.fullmatch('[0-9]+',reuse)): raise ValueError('level or reuse')
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+                  print('level='+level,file=f)
+                  print('reuse='+reuse,file=f)
               opts=dict(grid='auto',fps=1,start=0,seconds=30,ocr=False,speech=False)
               opts.update({k:d[k] for k in opts if k in d})
               if opts['grid'] not in ('auto','2x2','2x3','3x3','4x4') or opts['fps'] not in (.5,1,2,3,5,10): raise ValueError('layout')
@@ -124,13 +133,20 @@ jobs:
           PY
       - name: Install yt-dlp and FFmpeg
         uses: AnimMouse/setup-yt-dlp@v3
+      - name: Restore prior video and native subtitles if available
+        if: steps.resolve.outputs.reuse != ''
+        continue-on-error: true
+        env:
+          REUSE: ${{ steps.resolve.outputs.reuse }}
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/reuse.py
       - name: Install Playwright for Bilibili
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' && (env.REUSED != 'true' || env.SUBS != 'true')
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Download Bilibili video audio and metadata
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' && env.REUSED != 'true'
         env:
           VIDEO_URL: ${{ env.VF_URL }}
         run: |
@@ -142,7 +158,7 @@ jobs:
           fi
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Fetch native Bilibili AI subtitles (no ASR)
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' && env.SUBS != 'true'
         continue-on-error: true
         env:
           VIDEO_URL: ${{ env.VF_URL }}
@@ -192,6 +208,7 @@ jobs:
         if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
         continue-on-error: true
         env:
+          LEVEL: ${{ steps.resolve.outputs.level }}
           GRID: ${{ steps.resolve.outputs.grid || inputs.grid }}
           FPS: ${{ steps.resolve.outputs.fps || inputs.fps }}
           START: ${{ steps.resolve.outputs.start || inputs.start }}
@@ -199,17 +216,25 @@ jobs:
           OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
           SPEECH: ${{ steps.resolve.outputs.speech || inputs.speech }}
         run: |
-          python -m pip install pillow
+          python -m pip install pillow numpy
           args=()
+          if [[ "$LEVEL" == L2 ]]; then
+            args+=(--global-scan)
+            START=0
+            LENGTH=$(ffprobe -v error -show_entries format=duration -of csv=p=0 output/video.mp4 | awk '{print int($1+0.999999)}')
+          fi
           if [[ "$OCR" == true ]]; then
             if python -m pip install rapidocr-onnxruntime; then args+=(--ocr); else echo "::warning::OCR unavailable"; fi
           fi
-          python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}" || echo "::warning::Visual enhancement incomplete"
-          if [[ "$SPEECH" == true && -s output/enhanced/index.json ]]; then
+          time python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}" || echo "::warning::Visual enhancement incomplete"
+          if [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
             python -m pip install sherpa-onnx numpy
             curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
             python scripts/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
           fi
+      - name: Combine available tracks into timed segments
+        if: always() && hashFiles('output/enhanced/index.json') != ''
+        run: python scripts/timeline.py
       - uses: actions/upload-artifact@v4
         if: env.is_bilibili == 'true'
         with:

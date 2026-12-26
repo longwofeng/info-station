@@ -1,0 +1,32 @@
+"""Restore trusted same-video inputs, otherwise let the normal fetch run."""
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
+
+
+def restore():
+    run=os.environ['REUSE']
+    if not re.fullmatch('[0-9]+',run):
+        return
+    info=json.loads(subprocess.check_output(['gh','api',f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{run}"]))
+    if (info['head_branch']!='main' or info['event'] not in ('push','workflow_dispatch')
+            or info['path']!='.github/workflows/video-fetcher.yml' or info['conclusion']!='success'):
+        return
+    subprocess.run(['gh','run','download',run,'-n','fetched-video','-D','restored'],check=True)
+    root=Path('restored')
+    meta=json.loads((root/'video-metadata.json').read_text())
+    if meta['bvid']!=re.search(r'BV[0-9A-Za-z]{10}',os.environ['VF_URL'])[0]:
+        return
+    subprocess.run(['ffprobe','-v','error',str(root/'video.mp4')],check=True)
+    root.rename('output')
+    with open(os.environ['GITHUB_ENV'],'a') as f:
+        print('REUSED=true',file=f)
+        if list(Path('output/subtitles').glob('*.srt')):
+            print('SUBS=true',file=f)
+    print('Restored video and available native tracks from',run)
+
+
+if __name__=='__main__':
+    restore()
