@@ -39,41 +39,41 @@ jobs:
               url=raw;is_bili='false'
           if 'bilibili.com/video/BV' in url: is_bili='true'
           print('Bilibili route:',is_bili)
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-              f.write('url='+url+'\\n')
+          with open(os.environ['GITHUB_ENV'],'a') as f:
+              f.write('VF_URL='+url+'\\n')
               f.write('is_bilibili='+is_bili+'\\n')
           PY
       - name: Install yt-dlp and FFmpeg
         uses: AnimMouse/setup-yt-dlp@v3
       - name: Install Playwright for Bilibili
-        if: steps.resolve.outputs.is_bilibili == 'true'
+        if: env.is_bilibili == 'true'
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Download Bilibili video audio and metadata
-        if: steps.resolve.outputs.is_bilibili == 'true'
+        if: env.is_bilibili == 'true'
         env:
-          VIDEO_URL: ${{ steps.resolve.outputs.url }}
+          VIDEO_URL: ${{ env.VF_URL }}
         run: |
           python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
           ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Fetch native Bilibili AI subtitles (no ASR)
-        if: steps.resolve.outputs.is_bilibili == 'true'
+        if: env.is_bilibili == 'true'
         continue-on-error: true
         env:
-          VIDEO_URL: ${{ steps.resolve.outputs.url }}
+          VIDEO_URL: ${{ env.VF_URL }}
         run: python scripts/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
-        if: steps.resolve.outputs.is_bilibili == 'false' && !contains(steps.resolve.outputs.url, 'bilibili.com')
+        if: env.is_bilibili == 'false' && !contains(env.VF_URL, 'bilibili.com')
         env:
-          VIDEO_URL: ${{ steps.resolve.outputs.url }}
+          VIDEO_URL: ${{ env.VF_URL }}
         shell: bash
         run: |
           mkdir -p output
           yt-dlp --no-playlist --merge-output-format mp4 --recode-video mp4 -o 'output/video.%(ext)s' -- "$VIDEO_URL"
       - name: Extract review frames
-        if: steps.resolve.outputs.is_bilibili == 'true'
+        if: env.is_bilibili == 'true'
         run: |
           test -s output/video.mp4
           mkdir -p output/frames
@@ -83,7 +83,7 @@ jobs:
             test -s output/frames/$p.jpg
           done
       - uses: actions/upload-artifact@v4
-        if: steps.resolve.outputs.is_bilibili == 'true'
+        if: env.is_bilibili == 'true'
         with:
           name: review
           path: |
