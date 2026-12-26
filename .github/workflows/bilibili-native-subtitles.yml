@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Probe native subtitles (no ASR)
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ inputs.video_url || 'https://www.bilibili.com/video/BV1TxSjzPEn8' }}
         run: python scripts/bilibili_native_subtitles.py "$VIDEO_URL"
       - name: Upload subtitle evidence
         if: always()
