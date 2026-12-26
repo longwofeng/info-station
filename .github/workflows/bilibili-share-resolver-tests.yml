@@ -1,0 +1,17 @@
+name: Bilibili share resolver tests
+on:
+  push:
+    paths:
+      - 'scripts/bilibili_share_resolve.py'
+      - 'scripts/test_bilibili_share_resolve.py'
+      - '.github/workflows/bilibili-share-resolver-tests.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test share URL normalization and redirect handling
+        run: python -m unittest discover -s scripts -p 'test_bilibili_share_resolve.py' -v
