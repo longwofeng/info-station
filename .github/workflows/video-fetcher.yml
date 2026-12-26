@@ -1,0 +1,31 @@
+name: Video Fetcher
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: 'Public video URL (visible in public workflow history)'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install yt-dlp and FFmpeg
+        uses: AnimMouse/setup-yt-dlp@v3
+      - name: Download video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        shell: bash
+        run: |
+          mkdir -p output
+          yt-dlp --no-playlist --merge-output-format mp4 --recode-video mp4 -o 'output/video.%(ext)s' -- "$VIDEO_URL"
+          ls -lh output/
+      - name: Upload MP4 for retrieval
+        uses: actions/upload-artifact@v4
+        with:
+          name: fetched-video
+          path: output/*.mp4
+          if-no-files-found: error
+          retention-days: 7
