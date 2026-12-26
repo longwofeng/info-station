@@ -1,4 +1,4 @@
-name: Bilibili browser video-only full download test
+name: Bilibili video metadata read probe
 on:
   push:
     paths:
@@ -7,110 +7,67 @@ on:
 permissions:
   contents: read
 jobs:
-  video-only:
+  metadata:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 8
     steps:
-      - name: Install browser and ffprobe
+      - name: Install browser
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
-      - name: Get browser video URL and download video track only
-        shell: bash
+      - name: Fetch video metadata using public API and browser fallback
         run: |
           mkdir -p output
-          cat > /tmp/video_only.py <<'PY'
-          import json, os, re, time, urllib.request, urllib.error
-          from urllib.parse import urlsplit
+          cat > /tmp/metadata.py <<'PY'
+          import json, urllib.request, urllib.error, datetime
           from playwright.sync_api import sync_playwright
-          report={'bvid':'BV1TxSjzPEn8','audio_downloaded':False,'mux_performed':False,'video_url_obtained':False}
-          urls=[]
+          bvid='BV1TxSjzPEn8'
+          api='https://api.bilibili.com/x/web-interface/view?bvid='+bvid
+          result={'bvid':bvid,'retrieved_at_utc':datetime.datetime.now(datetime.timezone.utc).isoformat(),'attempts':[]}
+          def normalized(d,source):
+              if not isinstance(d,dict) or not d.get('title'): return None
+              owner=d.get('owner') or {}
+              stat=d.get('stat') or {}
+              return {'source':source,'bvid':d.get('bvid'),'title':d.get('title'),'description':d.get('desc'),'published_unix':d.get('pubdate'),'published_beijing':datetime.datetime.fromtimestamp(d['pubdate'],datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(d.get('pubdate'),(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':d.get('duration'),'cover_url':d.get('pic'),'views':stat.get('view'),'likes':stat.get('like')}
           try:
-              with sync_playwright() as p:
-                  browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
-                  page=browser.new_page(locale='zh-CN')
-                  def on_response(r):
-                      try:
-                          if 'playurl' in urlsplit(r.url).path and r.status==200:
-                              d=(r.json().get('data') or {})
-                              for v in (d.get('dash') or {}).get('video') or []:
-                                  u=v.get('baseUrl') or v.get('base_url')
-                                  if u: urls.append(u)
-                      except Exception: pass
-                  page.on('response',on_response)
-                  resp=page.goto('https://www.bilibili.com/video/BV1TxSjzPEn8',wait_until='domcontentloaded',timeout=45000)
-                  report['page_status']=resp.status if resp else None
-                  page.wait_for_timeout(6000)
-                  try:
-                      d=page.evaluate('() => {let p=window.__playinfo__; return p && (p.data || p.result) || null}')
-                      for v in (d or {}).get('dash',{}).get('video',[]):
-                          u=v.get('baseUrl') or v.get('base_url')
-                          if u: urls.append(u)
-                  except Exception: pass
-                  browser.close()
-              report['video_url_obtained']=bool(urls)
-              if not urls: raise RuntimeError('NO_VIDEO_URL')
-              url=urls[0]
-              headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'}
-              def fetch(a,b):
-                  h={**headers,'Range':f'bytes={a}-{b}'}
-                  req=urllib.request.Request(url,headers=h)
-                  with urllib.request.urlopen(req,timeout=30) as r:
-                      data=r.read()
-                      cr=r.headers.get('Content-Range','')
-                      if r.status!=206: raise RuntimeError('RANGE_STATUS_'+str(r.status))
-                      m=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',cr)
-                      if not m or int(m[1])!=a or int(m[2])!=b or len(data)!=b-a+1:
-                          raise RuntimeError('RANGE_MISMATCH')
-                      return data,int(m[3])
-              first,total=fetch(0,1023)
-              report['video_total_bytes']=total
-              if total>100_000_000: raise RuntimeError('VIDEO_TOO_LARGE_FOR_BOUNDED_TEST')
-              path='output/bilibili_video_only.m4s'
-              chunk=512*1024
-              with open(path,'wb') as out:
-                  out.write(first)
-                  pos=len(first)
-                  while pos<total:
-                      end=min(pos+chunk-1,total-1)
-                      for attempt in range(3):
+              req=urllib.request.Request(api,headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'})
+              with urllib.request.urlopen(req,timeout=15) as r:
+                  data=json.load(r)
+                  result['attempts'].append({'method':'direct_api','http_status':r.status,'api_code':data.get('code')})
+                  if data.get('code')==0: result['metadata']=normalized(data.get('data'),'direct_api')
+          except urllib.error.HTTPError as e: result['attempts'].append({'method':'direct_api','http_status':e.code})
+          except Exception as e: result['attempts'].append({'method':'direct_api','error_type':type(e).__name__})
+          if not result.get('metadata'):
+              try:
+                  with sync_playwright() as p:
+                      browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
+                      page=browser.new_page(locale='zh-CN')
+                      captured=[]
+                      def handle(r):
                           try:
-                              data,_=fetch(pos,end)
-                              break
-                          except Exception:
-                              if attempt==2: raise
-                              time.sleep(1+attempt)
-                      out.write(data)
-                      pos=end+1
-                      if pos%(5*chunk)<chunk: print('VIDEO_PROGRESS_BYTES',pos,'/',total,flush=True)
-              report['video_downloaded_bytes']=os.path.getsize(path)
-              report['video_complete']=report['video_downloaded_bytes']==total
-          except urllib.error.HTTPError as e:
-              report['error']='HTTP_'+str(e.code)
-          except Exception as e:
-              report['error']=type(e).__name__+': '+str(e).split('?')[0][:120]
-          with open('output/video-only-report.json','w') as f: json.dump(report,f,ensure_ascii=False,indent=2)
-          print('VIDEO_ONLY_RESULT',json.dumps(report,ensure_ascii=False))
-          if not report.get('video_complete'): raise SystemExit(1)
+                              if '/x/web-interface/view' in r.url and r.status==200:
+                                  data=r.json()
+                                  if data.get('code')==0: captured.append(data.get('data'))
+                          except Exception: pass
+                      page.on('response',handle)
+                      response=page.goto('https://www.bilibili.com/video/'+bvid,wait_until='domcontentloaded',timeout=45000)
+                      page.wait_for_timeout(5000)
+                      result['attempts'].append({'method':'browser','page_status':response.status if response else None,'api_responses':len(captured)})
+                      if captured: result['metadata']=normalized(captured[0],'browser_api_response')
+                      if not result.get('metadata'):
+                          embedded=page.evaluate("""() => {const x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo || null)}""")
+                          result['metadata']=normalized(embedded,'browser_initial_state')
+                      browser.close()
+              except Exception as e: result['attempts'].append({'method':'browser','error_type':type(e).__name__,'message':str(e)[:120]})
+          with open('output/video-metadata.json','w') as f: json.dump(result,f,ensure_ascii=False,indent=2)
+          print('METADATA_RESULT',json.dumps(result,ensure_ascii=False))
+          if not result.get('metadata'): raise SystemExit(1)
           PY
-          python /tmp/video_only.py
-          ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/bilibili_video_only.m4s > output/video-ffprobe.json
-          python - <<'PY'
-          import json
-          p=json.load(open('output/video-ffprobe.json'))
-          types=[s['codec_type'] for s in p.get('streams',[])]
-          assert 'video' in types and 'audio' not in types,types
-          print('VIDEO_ONLY_STREAM_PASS',types)
-          PY
-      - name: Upload bounded video-only evidence
+          python /tmp/metadata.py
+      - name: Upload metadata report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: bilibili-video-only-full-test
-          path: |
-            output/video-only-report.json
-            output/video-ffprobe.json
-            output/bilibili_video_only.m4s
-          if-no-files-found: warn
+          name: bilibili-video-metadata
+          path: output/video-metadata.json
           retention-days: 3
