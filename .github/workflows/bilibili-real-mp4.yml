@@ -39,11 +39,11 @@ jobs:
           urls=[stream['url']]+stream.get('backup_url',[])
           output='output/bilibili_BV1TxSjzPEn8.mp4'
           for i,url in enumerate(urls[:3]):
-              p=subprocess.run(['curl','-sS','-f','-L','--retry','1','--max-time','180','--max-filesize','60000000','-A',ua,'-H','Referer: https://www.bilibili.com/','-o',output,'--',url],capture_output=True)
-              if p.returncode==0 and os.path.exists(output) and os.path.getsize(output)>1000:
+              p=subprocess.run(['curl','-sS','-L','--max-time','30','--max-filesize','60000000','-A',ua,'-H','Referer: https://www.bilibili.com/','-w','%{http_code}','-o',output,'--',url],capture_output=True)
+              status=p.stdout.decode('ascii',errors='replace').strip()\n              if p.returncode==0 and status=='200' and os.path.exists(output) and os.path.getsize(output)>1000:
                   print('MEDIA_DOWNLOAD_PASS bytes='+str(os.path.getsize(output))+' mirror='+str(i),flush=True)
                   break
-              print('MEDIA_ATTEMPT_FAILED mirror='+str(i)+' rc='+str(p.returncode),flush=True)
+              print('MEDIA_ATTEMPT_FAILED mirror='+str(i)+' rc='+str(p.returncode)+' http='+status,flush=True)
           else:raise RuntimeError('All media CDN download attempts failed')
           p=subprocess.run(['ffprobe','-v','error','-show_entries','format=format_name,duration,size','-of','json',output],capture_output=True,text=True)
           print('FFPROBE rc='+str(p.returncode)+' '+p.stdout[:600],flush=True)
