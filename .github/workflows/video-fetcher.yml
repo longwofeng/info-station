@@ -1,5 +1,8 @@
 name: Video Fetcher
 on:
+  push:
+    branches: [main]
+    paths: ['requests/video.txt']
   workflow_dispatch:
     inputs:
       video_url:
@@ -25,7 +28,8 @@ jobs:
           from sys import path
           path.insert(0,'scripts')
           from bilibili_share_resolve import resolve
-          raw=os.environ['VIDEO_INPUT']
+          raw=os.environ['VIDEO_INPUT'] or Path('requests/video.txt').read_text().strip()
+          if '\n' in raw or '\r' in raw: raise ValueError('ONE_LINE_ONLY')
           try:
               result=resolve(raw)
               url=result['canonical_url']
@@ -66,6 +70,24 @@ jobs:
         run: |
           mkdir -p output
           yt-dlp --no-playlist --merge-output-format mp4 --recode-video mp4 -o 'output/video.%(ext)s' -- "$VIDEO_URL"
+      - name: Extract review frames
+        if: steps.resolve.outputs.is_bilibili == 'true'
+        run: |
+          test -s output/video.mp4
+          mkdir -p output/frames
+          d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 output/video.mp4)
+          for p in 04 20 40 60 78 94; do
+            ffmpeg -loglevel error -ss "$(awk "BEGIN{print $d*$p/100}")" -i output/video.mp4 -frames:v 1 -vf scale=960:-2 output/frames/$p.jpg
+            test -s output/frames/$p.jpg
+          done
+      - uses: actions/upload-artifact@v4
+        if: steps.resolve.outputs.is_bilibili == 'true'
+        with:
+          name: review
+          path: |
+            output/frames/*.jpg
+            output/subtitles/**/*.srt
+          retention-days: 1
       - name: Upload video and available metadata
         uses: actions/upload-artifact@v4
         with:
