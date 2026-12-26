@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Observe native Bilibili subtitle loading inside Playwright. No ASR or OCR."""
+import json, re, argparse
+from pathlib import Path
+from playwright.sync_api import sync_playwright
+
+def probe(url, output):
+    bvid=re.search(r'BV[0-9A-Za-z]{10}',url)
+    if not bvid: raise ValueError("BVID_REQUIRED")
+    output=Path(output);output.mkdir(parents=True,exist_ok=True)
+    result={"bvid":bvid.group(),"status":"UNVERIFIED","asr_used":False,"responses":[],"tracks":[]}
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True,args=["--no-sandbox"])
+        page=browser.new_page(locale="zh-CN")
+        def on_response(response):
+            u=response.url
+            if not any(s in u for s in ("player/wbi/v2","player/v2","subtitle/web/view","/dm/view","aisubtitle.hdslb.com")): return
+            entry={"url_path":u.split("?")[0],"http_status":response.status}
+            try:
+                data=response.json()
+                entry["api_code"]=data.get("code")
+                sub=(data.get("data") or {}).get("subtitle") or {}
+                tracks=sub.get("subtitles") or []
+                entry["track_count"]=len(tracks)
+                for t in tracks:
+                    result["tracks"].append({"source":entry["url_path"],"language":t.get("lan"),"url":t.get("subtitle_url")})
+                if isinstance(data.get("body"),list):
+                    entry["cue_count"]=len(data["body"])
+                    (output/"browser-subtitle.json").write_text(json.dumps(data,ensure_ascii=False,indent=2),encoding="utf-8")
+            except Exception as e: entry["parse_error"]=type(e).__name__
+            result["responses"].append(entry)
+        page.on("response",on_response)
+        try:
+            nav=page.goto("https://www.bilibili.com/video/"+bvid.group(),wait_until="domcontentloaded",timeout=45000)
+            result["page_status"]=nav.status if nav else None
+            page.wait_for_timeout(4000)
+            initial=page.evaluate("() => window.__INITIAL_STATE__?.videoData || null")
+            if initial:
+                result["aid"]=initial.get("aid")
+                result["cid"]=initial.get("cid")
+                result["initial_subtitle"]=initial.get("subtitle")
+            # Observe actual player UI, without guessing whether CC exists.
+            result["subtitle_ui_candidates"]=page.locator('[class*="subtitle"],[aria-label*="字幕"],[title*="字幕"]').count()
+            page.wait_for_timeout(2500)
+        except Exception as e: result["error"]=str(e)[:250]
+        browser.close()
+    result["status"]="SUBTITLE_BODY_CAPTURED" if (output/"browser-subtitle.json").exists() else ("TRACKS_FOUND" if result["tracks"] else "NO_SUBTITLE_OBSERVED")
+    (output/"browser-subtitle-report.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
+    print("BROWSER_SUBTITLE_RESULT",json.dumps(result,ensure_ascii=False))
+if __name__=="__main__":
+    a=argparse.ArgumentParser();a.add_argument("url");a.add_argument("--output",default="output/subtitles");args=a.parse_args();probe(args.url,args.output)
