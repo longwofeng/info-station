@@ -92,7 +92,7 @@ def fetch(url, out):
         report.update({'audio_total_bytes':total,'audio_downloaded_bytes':(out/'audio-only.m4s').stat().st_size,'audio_complete':(out/'audio-only.m4s').stat().st_size==total,'audio_downloaded':True})
     (out/'integration-report.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print('INTEGRATION_RESULT',json.dumps(report,ensure_ascii=False))
-    if not report['video_complete'] or not report['metadata_complete'] or not report['audio_complete']: raise SystemExit(1)
+    if not report['video_complete'] or not report['metadata_complete'] or (audio_urls and not report['audio_complete']): raise SystemExit(1)
 
 if __name__=='__main__':
     a=argparse.ArgumentParser();a.add_argument('url');a.add_argument('--output',default='output');args=a.parse_args();fetch(args.url,args.output)

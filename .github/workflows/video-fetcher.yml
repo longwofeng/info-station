@@ -135,7 +135,11 @@ jobs:
           VIDEO_URL: ${{ env.VF_URL }}
         run: |
           python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
-          ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart -shortest output/video.mp4
+          if test -s output/audio-only.m4s; then
+          ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart output/video.mp4
+          else
+            ffmpeg -v error -i output/video-only.m4s -c:v copy output/video.mp4
+          fi
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Fetch native Bilibili AI subtitles (no ASR)
         if: env.is_bilibili == 'true'
