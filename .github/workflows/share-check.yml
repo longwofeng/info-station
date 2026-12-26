@@ -12,7 +12,15 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           mkdir -p review
-          python -c "from scripts.bilibili_share_resolve import resolve; print(resolve('https://b23.tv/T1L2NPy')['canonical_url'])" > url
+          curl -sS -o /dev/null -w '%{http_code} %{redirect_url}' https://b23.tv/T1L2NPy > location
+          python - <<'PY' > url
+          import re,sys
+          s=open('location').read()
+          print(s[:100].split('?')[0],file=sys.stderr)
+          bv=re.search('BV[a-zA-Z0-9]{10}',s)
+          assert bv
+          print('https://www.bilibili.com/video/'+bv[0])
+          PY
           cat url
           pip install playwright
           playwright install --with-deps chromium
