@@ -23,10 +23,17 @@ def main():
     frames=sorted(a.out.glob('f*.jpg'))
     if not frames: raise ValueError('empty clip')
     with Image.open(frames[0]) as img:
+        ratio=img.width/img.height
+        if a.grid=='auto':
+            dense=grid=='4x4'
+            if ratio>1.2: grid='3x5' if dense else '2x4'
+            elif ratio<1/1.2: grid='5x3' if dense else '4x2'
+            cols,rows=map(int,grid.split('x'))
+            n=cols*rows
         factor=min(2048/(cols*img.width),1920/(rows*img.height))
         w,h=max(1,int(img.width*factor)),max(1,int(img.height*factor))
     font=ImageFont.truetype('DejaVuSans.ttf',24)
-    meta=dict(grid=grid,fps=a.fps,start=a.start,frames=len(frames),pages=[])
+    meta=dict(aspect=ratio,requested=a.grid,grid=grid,fps=a.fps,start=a.start,frames=len(frames),pages=[])
     for i in range(0,len(frames),n):
         sheet=Image.new('RGB',(cols*w,rows*(h+32)))
         draw=ImageDraw.Draw(sheet)
