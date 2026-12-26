@@ -23,7 +23,16 @@ jobs:
           python scripts/enhanced_review.py test.mp4 read --ocr --seconds 2
           cat read/ocr.json
           curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
-          ls -R sherpa-*/test_wavs
+          python scripts/speech_clip.py sherpa-*/test_wavs/zh.wav sherpa-*/ read/asr.json 0 30
+          cat read/asr.json
+          python - <<'PY'
+          import json
+          for g,n in [('2x2',3),('2x3',2),('3x3',1),('4x4',1)]:
+              m=json.load(open(g+'/index.json'))
+              assert m['frames']==9 and len(m['pages'])==n and m['pages'][0]['times'][0]==1
+          assert json.load(open('read/asr.json'))['cues']
+          assert json.load(open('read/ocr.json'))[0]['text']=='HELLO'
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
