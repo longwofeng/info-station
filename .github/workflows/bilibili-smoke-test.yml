@@ -25,4 +25,8 @@ jobs:
           yt-dlp --skip-download --no-playlist --print '%(id)s | %(title)s' "$URL" 2>&1 | tail -n 16
           echo '=== yt-dlp short URL with browser-like headers metadata ==='
           yt-dlp --skip-download --no-playlist --add-header 'User-Agent:Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' --add-header 'Referer:https://www.bilibili.com/' --print '%(id)s | %(title)s' "$URL" 2>&1 | tail -n 16
+          echo '=== yt-dlp full BV URL metadata ==='
+          yt-dlp --skip-download --no-playlist --print '%(id)s | %(title)s' 'https://www.bilibili.com/video/BV1TxSjzPEn8/' 2>&1 | tail -n 22
+          echo '=== curl full BV page ==='
+          curl -sS -L -o /dev/null --max-time 20 -w 'status=%{http_code} final_url=%{url_effective}\n' 'https://www.bilibili.com/video/BV1TxSjzPEn8/'
           echo '=== diagnostic complete: no media downloaded ==='
