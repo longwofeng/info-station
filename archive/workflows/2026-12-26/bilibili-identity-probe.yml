@@ -1,0 +1,45 @@
+name: Bilibili BBDownT identity probe
+on:
+  push:
+    paths:
+      - '.github/workflows/bilibili-identity-probe.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Compare BBDownT transport identities across Bilibili APIs
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json,subprocess,urllib.parse
+          bv='BV1TxSjzPEn8'
+          endpoints=[('page',f'https://www.bilibili.com/video/{bv}/'),('view',f'https://api.bilibili.com/x/web-interface/view?bvid={bv}')]
+          identities=[('curl','curl/8.10.1'),('dart','Dart/3.7 (dart:io)'),('dalvik','Dalvik/2.1.0 (Linux; U; Android 14; Pixel 8)'),('browser','Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36')]
+          def request(label,url,agent):
+              args=['curl','-sS','--compressed','-L','--max-time','12','-A',agent,'-H','Referer: https://www.bilibili.com/','-w','\nHTTP_STATUS:%{http_code}','--',url]
+              p=subprocess.run(args,capture_output=True,text=True,errors='replace')
+              body,_,status=p.stdout.rpartition('\nHTTP_STATUS:')
+              data={}
+              try:
+                  j=json.loads(body);data={'api_code':j.get('code'),'has_data':bool(j.get('data'))}
+                  if label=='view' and j.get('code')==0:
+                      d=j.get('data') or {};data.update({'bvid':d.get('bvid'),'cid':d.get('cid')})
+              except (ValueError,AttributeError): pass
+              print(json.dumps({'stage':label,'identity':agent.split('/')[0],'http':status.strip(),'curl_rc':p.returncode,**data},ensure_ascii=False))
+              return data
+          for label,url in endpoints:
+              for _,agent in identities:request(label,url,agent)
+          # Only use CID obtained from a successful anonymous view API response.
+          cid=None
+          for _,agent in identities[:3]:
+              d=request('view',endpoints[1][1],agent)
+              if d.get('api_code')==0 and d.get('cid'):cid=d['cid'];break
+          if cid:
+              play=f'https://api.bilibili.com/x/player/playurl?bvid={bv}&cid={cid}&qn=16&fnval=0'
+              for _,agent in identities:
+                  request('playurl',play,agent)
+          else:print('playurl=NOT_TESTED_NO_CID')
+          PY
