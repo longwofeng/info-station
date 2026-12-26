@@ -40,8 +40,8 @@ jobs:
           if 'bilibili.com/video/BV' in url: is_bili='true'
           print('Bilibili route:',is_bili)
           with open(os.environ['GITHUB_ENV'],'a') as f:
-              f.write('VF_URL='+url+'\\n')
-              f.write('is_bilibili='+is_bili+'\\n')
+              f.write('VF_URL='+url+'\n')
+              f.write('is_bilibili='+is_bili+'\n')
           PY
       - name: Install yt-dlp and FFmpeg
         uses: AnimMouse/setup-yt-dlp@v3
