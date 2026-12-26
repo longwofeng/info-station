@@ -3,7 +3,7 @@
 import json, re, argparse, hashlib
 from pathlib import Path
 from playwright.sync_api import sync_playwright
-from bilibili_protobuf_subtitles import decode_tracks
+from bilibili_protobuf_subtitles import decode_tracks, wire
 
 
 def protobuf_strings(data, depth=0):
@@ -61,6 +61,20 @@ def probe(url, output):
                     entry["protobuf_track_count"]=len(decoded)
                     entry["protobuf_languages"]=[t["language"] for t in decoded]
                     result["tracks"].extend(decoded)
+                    def describe(buf,depth=0):
+                        if depth>4:return []
+                        try: fields=wire(buf)
+                        except ValueError:return []
+                        nodes=[]
+                        for num,kind,v in fields[:30]:
+                            n={"depth":depth,"field":num,"wire":kind}
+                            if kind==2:
+                                n["length"]=len(v)
+                                n["head_hex"]=v[:18].hex()
+                                n["children"]=describe(v,depth+1)[:15]
+                            nodes.append(n)
+                        return nodes
+                    entry["wire_tree"]=describe(body)[:12]
                 data=json.loads(body)
                 entry["api_code"]=data.get("code")
                 sub=(data.get("data") or {}).get("subtitle") or {}
