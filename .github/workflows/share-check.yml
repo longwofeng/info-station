@@ -1,0 +1,37 @@
+name: Share check
+on:
+  push:
+    paths: ['.github/workflows/share-check.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p review
+          python -c "from scripts.bilibili_share_resolve import resolve; print(resolve('https://b23.tv/T1L2NPy')['canonical_url'])" > url
+          cat url
+          pip install playwright
+          playwright install --with-deps chromium
+          which ffmpeg || sudo apt-get install -y ffmpeg
+      - continue-on-error: true
+        run: python scripts/bilibili_native_integrated.py "$(cat url)" --output review/subtitles
+      - run: |
+          python scripts/bilibili_browser_fetch.py "$(cat url)"
+          f=output/video-only.m4s
+          d=$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f")
+          echo "duration=$d"
+          for p in 3 12 22 35 54 82; do
+            ffmpeg -loglevel error -ss "$(awk "BEGIN{print $d*$p/100}")" -i "$f" -frames:v 1 -vf scale=640:-2 review/$p.jpg
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: review
+          retention-days: 1
+          path: |
+            review/*.jpg
+            review/**/*.srt
