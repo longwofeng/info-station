@@ -1,40 +1,24 @@
-# 视频驿站（video-fetcher）
+# 视频驿站
 
-一个基于 **GitHub Actions + yt-dlp + FFmpeg** 的轻量视频获取工具。提供视频链接，由 GitHub Actions 临时运行下载任务，生成 MP4 文件，供用户下载或后续 AI 视频分析实验使用。
+给一个公开 B 站链接，先看关键帧和字幕，需要时再取完整视频。只使用获准公开的内容，输入和提交历史公开，不要填写私人链接、Cookie 或密钥。
 
-> 当前处于 **V0.1 实验阶段**。已经验证：GitHub Actions 可以获取公开 MP4 样片并提交到仓库；GitHub 连接可以以 Base64 形式读取该文件。**尚未验证 AI 能直接观看视频画面、听取声音。**
+## 发起任务
 
-## 怎么使用？
+1. 打开 [Video Fetcher](https://github.com/longwofeng/video-fetcher/actions/workflows/video-fetcher.yml)，选择 **Run workflow → main**。
+2. 在 **video_url** 粘贴一行手机分享文本、短链接、视频长链接或 BV 号，例如 `https://b23.tv/McdNRA1`，点击 **Run workflow**。
+3. 打开本次运行，等它结束，在 **Artifacts** 下载所需压缩包。重复处理相同链接也用此入口。
 
-1. 打开仓库上方的 [Actions 页面](../../actions)。
-2. 左侧选择 **Video Fetcher**。
-3. 点击 **Run workflow**，在 `video_url` 中填写视频链接，点击绿色的 **Run workflow**。
-4. 等待任务完成，进入对应的运行记录，在 **Artifacts** 区域下载 `fetched-video` 压缩包，解压后即可得到 MP4。
+有写权限的助手也可以只改 [requests/video.txt](requests/video.txt)，提交到 main 自动运行。文件须为单行且内容发生变化，无需改工作流。其他公开站点仅尝试通用下载，不保证支持。
 
-下载过程会调用现成的 [AnimMouse/setup-yt-dlp](https://github.com/AnimMouse/setup-yt-dlp) 安装 yt-dlp / FFmpeg，并使用 GitHub 官方 [upload-artifact](https://github.com/actions/upload-artifact) 保存运行产物。
+## 怎么看结果
 
-**注意：** 仓库是公开的，Actions 运行记录及输入链接可能被其他人看到。请只使用允许公开的测试链接，不要填写私人链接、Cookie 或密钥。
+| 产物 | 内容 | 保留 |
+|---|---|---|
+| review | B 站视频在 4%、20%、40%、60%、78%、94% 的截图，以及取得的 SRT | 1 天 |
+| fetched-video | MP4 及可用的元数据、探测报告和字幕 | 7 天 |
 
-## 当前有哪些文件？
+先检查成片存在和探测结果，再按时间看图、对照字幕。没有 SRT 不代表画面没文字；不做语音转写。抽样不足时再补看成片。字幕步骤允许单独失败，排查时查看该步骤日志。
 
-| 路径 | 作用 |
-| --- | --- |
-| `.github/workflows/video-fetcher.yml` | 正式下载实验：输入链接、下载 MP4、上传 Artifact |
-| `.github/workflows/mp4-read-test.yml` | 首次样片测试工作流；用于验证 GitHub 下载与回读 |
-| `samples/read-test.mp4` | 已经成功提交的公开测试样片 |
+## 索引
 
-## 当前进度
-
-- [x] GitHub Actions 自动运行并下载公开 MP4 样片
-- [x] 样片提交到仓库并由 GitHub 连接读取原始 Base64
-- [ ] 使用真实视频网站链接验证 Video Fetcher 下载工作流
-- [ ] 验证 AI 能否读取视频画面和声音
-- [ ] 整理给其他 AI Agent 和普通用户复用的接口
-
-## 项目原则
-
-优先复用现成开源组件，**先跑通真实链路，再逐步优化**；不提前引入复杂架构。请遵守视频来源网站的使用规则和内容授权要求。
-
-## 许可证
-
-本仓库使用 [MIT License](LICENSE)。第三方工具与组件遵循各自的许可证。
+[正式工作流](.github/workflows/video-fetcher.yml) · [链接解析](scripts/bilibili_share_resolve.py) · [处理脚本](scripts/) · [故障速查与历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
