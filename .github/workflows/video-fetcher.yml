@@ -2,7 +2,7 @@ name: Video Fetcher
 on:
   push:
     branches: [main]
-    paths: ['requests/video.txt']
+    paths: ['requests/video.txt','requests/review.json']
   workflow_dispatch:
     inputs:
       video_url:
@@ -91,12 +91,26 @@ jobs:
           path.insert(0,'scripts')
           from bilibili_share_resolve import resolve
           raw=os.environ['VIDEO_INPUT'] or Path('requests/video.txt').read_text().strip()
+          import json
+          event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+          changed=set(event.get('head_commit',{}).get('modified',[])+event.get('head_commit',{}).get('added',[]))
+          if 'requests/review.json' in changed:
+              d=json.loads(Path('requests/review.json').read_text())
+              raw=d['url']
+              opts=dict(grid='auto',fps=1,start=0,seconds=30,ocr=False,speech=False)
+              opts.update({k:d[k] for k in opts if k in d})
+              if opts['grid'] not in ('auto','2x2','2x3','3x3','4x4') or opts['fps'] not in (.5,1,2,3,5,10): raise ValueError('layout')
+              if not all(type(opts[k]) is int for k in ('start','seconds')) or opts['start']<0 or not 1<=opts['seconds']<=360 or opts['seconds']*opts['fps']>360: raise ValueError('interval')
+              if not all(type(opts[k]) is bool for k in ('ocr','speech')): raise ValueError('flags')
+              with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+                  for k,v in opts.items(): print(k+'='+str(v).lower(),file=f)
           if '\n' in raw or '\r' in raw: raise ValueError('ONE_LINE_ONLY')
           try:
               result=resolve(raw)
               url=result['canonical_url']
               is_bili='true'
           except ValueError:
+              if 'requests/review.json' in changed: raise
               if re.search(r'b23\.tv|bili(?:22|23|33|2233)\.cn|bilibili\.com',raw,re.I): raise
               url=raw;is_bili='false'
           if 'bilibili.com/video/BV' in url: is_bili='true'
@@ -168,15 +182,15 @@ jobs:
           Path("cover.jpg").replace(root / "cover.jpg")
           PY
       - name: Optional clip boards and independent text tracks
-        if: github.event_name == 'workflow_dispatch' && inputs.grid != 'off' && env.is_bilibili == 'true'
+        if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
         continue-on-error: true
         env:
-          GRID: ${{ inputs.grid }}
-          FPS: ${{ inputs.fps }}
-          START: ${{ inputs.start }}
-          LENGTH: ${{ inputs.seconds }}
-          OCR: ${{ inputs.ocr }}
-          SPEECH: ${{ inputs.speech }}
+          GRID: ${{ steps.resolve.outputs.grid || inputs.grid }}
+          FPS: ${{ steps.resolve.outputs.fps || inputs.fps }}
+          START: ${{ steps.resolve.outputs.start || inputs.start }}
+          LENGTH: ${{ steps.resolve.outputs.seconds || inputs.seconds }}
+          OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
+          SPEECH: ${{ steps.resolve.outputs.speech || inputs.speech }}
         run: |
           python -m pip install pillow
           args=()
