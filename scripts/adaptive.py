@@ -14,13 +14,13 @@ def select(video, start, seconds, fps, ocr):
     count = 0
 
     def flush():
-        # Keep a time anchor every ten seconds, then the strongest changes.
+        # Keep a time anchor every 10–20 seconds, then the strongest changes.
         for out, slot, limit in [(chosen, 1, 18), (words, 2, 12)]:
             if out is words and not ocr:
                 continue
             keep = {}
             for row in candidates:
-                keep.setdefault(int(row[0]/rate)//10, row[0])
+                keep.setdefault(int(row[0]/rate)//(20 if slot==1 else 10), row[0])
             ids = set(keep.values())
             for row in sorted(candidates,key=lambda r:-r[slot]):
                 if len(ids)>=limit or row[slot]<1:

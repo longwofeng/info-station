@@ -1,5 +1,5 @@
 """V2 offline clip: python scripts/enhanced_review.py VIDEO NEW_DIR [--ocr]."""
-import argparse,json,subprocess
+import argparse,json,subprocess,math
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
@@ -38,9 +38,7 @@ def main():
         filters=[f'fps={rate}:round=up',"select='"+'+'.join(f'eq(n,{i})' for i in ids)+"'"]
     size=800 if a.global_scan and not a.ocr else 1080
     filters.append(f'scale={size}:{size}:force_original_aspect_ratio=decrease')
-    vf=a.out/'filters.txt'
-    vf.write_text(','.join(filters))
-    subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-filter_script:v',str(vf),'-vsync','0','-frames:v',str(len(ids) if a.global_scan else int(a.seconds*rate)),str(a.out/'f%06d.jpg')],check=True)
+    subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-vf',','.join(filters),'-fps_mode','passthrough','-frames:v',str(len(ids) if a.global_scan else max(1,math.ceil(a.seconds*rate))),str(a.out/'f%06d.jpg')],check=True)
     files=sorted(a.out.glob('f*.jpg'))
     if not a.global_scan:
         ids=visual=words=list(range(len(files)))
@@ -91,6 +89,5 @@ def main():
                     cues.append(dict(start=t,end=end,text=line))
         (a.out/'ocr.json').write_text(json.dumps(cues,ensure_ascii=False),encoding='utf8')
     for path in files: path.unlink()
-    vf.unlink()
 
 if __name__=='__main__': main()

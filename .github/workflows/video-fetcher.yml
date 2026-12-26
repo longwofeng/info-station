@@ -205,6 +205,7 @@ jobs:
           Path("cover.jpg").replace(root / "cover.jpg")
           PY
       - name: Optional clip boards and independent text tracks
+        id: enhance
         if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
         continue-on-error: true
         env:
@@ -226,7 +227,7 @@ jobs:
           if [[ "$OCR" == true ]]; then
             if python -m pip install rapidocr-onnxruntime; then args+=(--ocr); else echo "::warning::OCR unavailable"; fi
           fi
-          time python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}" || echo "::warning::Visual enhancement incomplete"
+          time python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}"
           if [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
             python -m pip install sherpa-onnx numpy
             curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
@@ -260,3 +261,13 @@ jobs:
             output/subtitles/*.srt
           if-no-files-found: error
           retention-days: 1
+      - name: Verify requested reading after preserving fallback artifacts
+        if: steps.enhance.outcome != 'skipped'
+        env:
+          RESULT: ${{ steps.enhance.outcome }}
+          OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
+        run: |
+          test "$RESULT" = success
+          test -s output/enhanced/index.json
+          compgen -G 'output/enhanced/segment-*.json'
+          if [[ "$OCR" == true ]]; then test -s output/enhanced/ocr.json; fi
