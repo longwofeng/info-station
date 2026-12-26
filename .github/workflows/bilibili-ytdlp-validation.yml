@@ -51,11 +51,17 @@ jobs:
                           except Exception: pass
                       page.on('response',handle)
                       response=page.goto('https://www.bilibili.com/video/'+bvid,wait_until='domcontentloaded',timeout=45000)
-                      page.wait_for_timeout(5000)
+                      page.wait_for_timeout(2500)
                       result['attempts'].append({'method':'browser','page_status':response.status if response else None,'api_responses':len(captured)})
                       if captured: result['metadata']=normalized(captured[0],'browser_api_response')
                       if not result.get('metadata'):
-                          embedded=page.evaluate("""() => {const x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo || null)}""")
+                          embedded=None
+                          for _ in range(3):
+                              try:
+                                  embedded=page.evaluate("""() => {const x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo || null)}""")
+                                  break
+                              except Exception:
+                                  page.wait_for_timeout(700)
                           result['metadata']=normalized(embedded,'browser_initial_state')
                       browser.close()
               except Exception as e: result['attempts'].append({'method':'browser','error_type':type(e).__name__,'message':str(e)[:120]})
