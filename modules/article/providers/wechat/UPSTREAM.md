@@ -1,0 +1,1 @@
+Derived from agent-wechat-reader 1.0.1, commit 0d5b167239f135934dced0411b0fb887d35bf9be. Original in third_party/agent-wechat-reader. Changes: accept nonempty short content; stop on verification. MIT, Copyright (c) 2026 Luos.

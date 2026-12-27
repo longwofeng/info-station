@@ -7,15 +7,30 @@ on:
 permissions:
   contents: read
 jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 5
+    concurrency: video-fetcher-cleanup
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 core/cleanup/expire_artifacts.py
+        env:
+          GH_TOKEN: ${{ github.token }}
   fetch:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Upstream self-test
         run: python3 third_party/agent-wechat-reader/read_wechat_article.py --self-test
+      - name: Article regression
+        run: python3 -m unittest discover -s modules/article -p 'test_*.py'
       - name: Fetch article
-        run: python3 modules/article/providers/wechat/fetch.py
+        run: python3 modules/article/workflow.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
