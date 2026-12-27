@@ -72,3 +72,7 @@
 [R02 实测和局限](docs/V2_PROGRESS.md) · [增强阅读架构与实现](docs/ENHANCED_READING.md) · 语音转录、连续抽帧、分镜拼图与画面文字识别
 
 [正式工作流](.github/workflows/video-fetcher.yml) · [链接解析](modules/video/providers/bilibili/bilibili_share_resolve.py) · [处理脚本](modules/video/) · [故障速查与历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
+
+### 公众号文章阅读
+
+提交 `requests/article.json`，例如 `{"url":"https://mp.weixin.qq.com/s/...","images":true}`，触发 [Article Fetcher](https://github.com/longwofeng/info-station/actions/workflows/article-fetcher.yml)。读取临时 article-review 产物；images 默认 false。详见[文章模块](modules/article/README.md)。
