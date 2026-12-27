@@ -1,3 +1,3 @@
-# 文章模块
+# 文章阅读
 
-预留，尚未实现。优先公开公众号单篇阅读，参考[开源项目](../../docs/external-references/wechat-article-reading-2026-12-27.md)。
+首轮公众号获取实验：继承 agent-wechat-reader 1.0.1。通过 requests/article.json 触发 Article Fetcher，临时产物 article-review 保留一天。当前仅正文及图片地址，图片下载与公共清理接线待实测后补充。
