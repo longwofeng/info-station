@@ -4,7 +4,7 @@
 - 测试视频：BV1TxSjzPEn8（与先前云端失败案例一致）
 - 工作流：.github/workflows/bilibili-ytdlp-validation.yml（复用唯一候选）
 - 提交：000e068442ebdfe3e1dd297fb3816a8728cf3a1f
-- 运行：https://github.com/longwofeng/video-fetcher/actions/runs/51938864748
+- 运行：https://github.com/longwofeng/info-station/actions/runs/51938864748
 - 运行结论：GitHub Actions success；**视频 URL 获取及 1024 字节 Range 读取成功，不代表完整视频下载成功**。
 
 ## 两条路线对照

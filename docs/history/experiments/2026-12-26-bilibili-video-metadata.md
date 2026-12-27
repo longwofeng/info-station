@@ -1,8 +1,8 @@
 # B站视频详情云端读取验证（2026-12-26）
 
 - 视频：BV1TxSjzPEn8
-- 首轮失败：https://github.com/longwofeng/video-fetcher/actions/runs/51940951599
-- 补验成功：https://github.com/longwofeng/video-fetcher/actions/runs/51941048427
+- 首轮失败：https://github.com/longwofeng/info-station/actions/runs/51940951599
+- 补验成功：https://github.com/longwofeng/info-station/actions/runs/51941048427
 - 提交：ad33bcbbe158f7c01a40335fecdf38aac35ab4f1
 
 ## 结果

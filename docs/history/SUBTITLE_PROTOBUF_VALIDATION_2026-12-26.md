@@ -1,11 +1,13 @@
 # Native Bilibili AI subtitles — protobuf validation, 2026-12-26
 
+> 历史实验路径保留；当前源码位置见 [迁移映射](PATH_MIGRATION.md)。
+
 ## Scope
 Confirmed-positive user sample: av117845749012376, cid 44759060288. Anonymous GitHub Actions; no ASR, no cookies, no login.
 
 ## Reproducible evidence
-- [Run 51948569155](https://github.com/longwofeng/video-fetcher/actions/runs/51948569155): a *manual* API call with aid+oid returned a 40-byte protobuf without tracks; the legacy JSON API returned zero tracks. This did not prove absence.
-- [Run 51948690442](https://github.com/longwofeng/video-fetcher/actions/runs/51948690442): **browser-captured** /x/v2/subtitle/web/view HTTP 200, application/octet-stream, 3046 bytes; recursive protobuf wire parsing found **three AI tracks: ai-zh, ai-en, ai-ja**. Legacy /x/player/wbi/v2 still returned zero tracks. This establishes that anonymous browser-context observation can expose subtitle track metadata without supplying a Bilibili login.
+- [Run 51948569155](https://github.com/longwofeng/info-station/actions/runs/51948569155): a *manual* API call with aid+oid returned a 40-byte protobuf without tracks; the legacy JSON API returned zero tracks. This did not prove absence.
+- [Run 51948690442](https://github.com/longwofeng/info-station/actions/runs/51948690442): **browser-captured** /x/v2/subtitle/web/view HTTP 200, application/octet-stream, 3046 bytes; recursive protobuf wire parsing found **three AI tracks: ai-zh, ai-en, ai-ja**. Legacy /x/player/wbi/v2 still returned zero tracks. This establishes that anonymous browser-context observation can expose subtitle track metadata without supplying a Bilibili login.
 - The page itself displayed a video-not-found page in cloud; the observed response still contained tracks, and the video identity must be verified before claiming subtitle-body success.
 - The returned subtitle URL fields contain nonprintable/binary content when naively decoded; no valid timestamped cue JSON or SRT has been produced. **TRACKS_FOUND is not SUBTITLE_DOWNLOADED**.
 

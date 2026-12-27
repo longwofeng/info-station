@@ -1,7 +1,9 @@
 # B站视频、音频、详情云端一体化实验（2026-12-26）
 
+> 历史实验路径保留；当前源码位置见 [迁移映射](../PATH_MIGRATION.md)。
+
 ## 结论
-**集成实验 PASS（单个 B站视频）**：https://github.com/longwofeng/video-fetcher/actions/runs/51941965018
+**集成实验 PASS（单个 B站视频）**：https://github.com/longwofeng/info-station/actions/runs/51941965018
 
 - BV1TxSjzPEn8
 - 同一次 Playwright 浏览器访问，从页面状态取得视频详情和 DASH 视频、音频地址。

@@ -53,8 +53,8 @@ yt-dlp --verbose --merge-output-format mp4 \
 
 ## Actions 证据
 
-- [DASH Range 云端 403（51934377598）](https://github.com/longwofeng/video-fetcher/actions/runs/51934377598)
-- [yt-dlp 2026.12.12 网页 412（51934693274）](https://github.com/longwofeng/video-fetcher/actions/runs/51934693274)
+- [DASH Range 云端 403（51934377598）](https://github.com/longwofeng/info-station/actions/runs/51934377598)
+- [yt-dlp 2026.12.12 网页 412（51934693274）](https://github.com/longwofeng/info-station/actions/runs/51934693274)
 - [本次历史工作流源文件](../../archive/workflows/2026-12-26/README.md)
 
 **归档原则**：保留失败的原因和必要代码，不重复堆放执行日志；原始运行记录在 GitHub Actions / Git 历史可追溯。历史源码是参考，不应被 Actions 自动执行。

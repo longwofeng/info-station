@@ -2,7 +2,7 @@
 
 - 日期：2026-12-26
 - 视频：BV1TxSjzPEn8
-- GitHub Actions：https://github.com/longwofeng/video-fetcher/actions/runs/51939215803
+- GitHub Actions：https://github.com/longwofeng/info-station/actions/runs/51939215803
 - 代码提交：5bd1d68261f5dd71370a1a50ecf7c526efa5b7d4
 - 复用候选工作流：.github/workflows/bilibili-ytdlp-validation.yml
 - 结果：**PASS（仅视频轨道完整下载）**

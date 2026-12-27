@@ -6,7 +6,7 @@
 - Browser videoData aid=117845749012376, cid=44759060288; both match the earlier user sample.
 
 ## Cloud verification
-- Run: https://github.com/longwofeng/video-fetcher/actions/runs/51986033296 (completed).
+- Run: https://github.com/longwofeng/info-station/actions/runs/51986033296 (completed).
 - Anonymous Playwright browser captured native protobuf subtitle tracks.
 - Reconstructed the obfuscated URL to aisubtitle.hdslb.com by using player XOR mapping and normalizing HTTPS prefix.
 - ai-zh HTTP 200, 1632 timed cues, JSON captured in output/subtitles/subtitle-ai-zh.json.

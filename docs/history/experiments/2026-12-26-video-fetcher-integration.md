@@ -1,7 +1,9 @@
 # 视频获取 + 视频详情一体化工程（2026-12-26）
 
+> 历史实验路径保留；当前源码位置见 [迁移映射](../PATH_MIGRATION.md)。
+
 ## 验证
-- 集成候选运行：https://github.com/longwofeng/video-fetcher/actions/runs/51941550229
+- 集成候选运行：https://github.com/longwofeng/info-station/actions/runs/51941550229
 - 同一次 Playwright 浏览器会话取得视频详情与 DASH 视频轨道地址，下载完整视频轨道。
 - 结果：metadata_complete=true, video_complete=true；4,262,668 / 4,262,668 bytes；FFprobe 验证仅视频流。
 - 视频：BV1TxSjzPEn8；页面主请求仍 HTTP 412。

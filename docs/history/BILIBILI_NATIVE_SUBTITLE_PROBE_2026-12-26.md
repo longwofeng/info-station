@@ -4,12 +4,12 @@
 
 ## 已执行与可复核物证
 
-- Run [51943608820](https://github.com/longwofeng/video-fetcher/actions/runs/51943608820)：直接 API 访问 HTTP 412，未获得字幕。
-- Run [51944096619](https://github.com/longwofeng/video-fetcher/actions/runs/51944096619)：Playwright 首次探测受页面跳转影响，未完成完整观察。
-- Run [51944690986](https://github.com/longwofeng/video-fetcher/actions/runs/51944690986)：页面数据成功读出 AID=117851184699914、CID=44786319844；播放器 /x/player/wbi/v2 HTTP 200，字幕轨道 0；/x/v2/subtitle/web/view HTTP 200，非 JSON。
-- Run [51945325004](https://github.com/longwofeng/video-fetcher/actions/runs/51945325004)：字幕备用接口响应 Content-Type application/octet-stream、410 bytes，疑似 protobuf；仅观察到一个空的 bpx-player-subtitle-wrap 容器，不能证明存在可点击 CC 开关。
-- Run [51945539573](https://github.com/longwofeng/video-fetcher/actions/runs/51945539573)：该次未重现备用接口请求；主播放器字幕轨道仍为 0。
-- Run [51945708205](https://github.com/longwofeng/video-fetcher/actions/runs/51945708205)：备用接口曾返回 application/octet-stream、2 bytes（0a00，空消息）；手动以 aid/cid 请求返回 application/json、46 bytes；播放器字幕轨道 0。未获得字幕正文。
+- Run [51943608820](https://github.com/longwofeng/info-station/actions/runs/51943608820)：直接 API 访问 HTTP 412，未获得字幕。
+- Run [51944096619](https://github.com/longwofeng/info-station/actions/runs/51944096619)：Playwright 首次探测受页面跳转影响，未完成完整观察。
+- Run [51944690986](https://github.com/longwofeng/info-station/actions/runs/51944690986)：页面数据成功读出 AID=117851184699914、CID=44786319844；播放器 /x/player/wbi/v2 HTTP 200，字幕轨道 0；/x/v2/subtitle/web/view HTTP 200，非 JSON。
+- Run [51945325004](https://github.com/longwofeng/info-station/actions/runs/51945325004)：字幕备用接口响应 Content-Type application/octet-stream、410 bytes，疑似 protobuf；仅观察到一个空的 bpx-player-subtitle-wrap 容器，不能证明存在可点击 CC 开关。
+- Run [51945539573](https://github.com/longwofeng/info-station/actions/runs/51945539573)：该次未重现备用接口请求；主播放器字幕轨道仍为 0。
+- Run [51945708205](https://github.com/longwofeng/info-station/actions/runs/51945708205)：备用接口曾返回 application/octet-stream、2 bytes（0a00，空消息）；手动以 aid/cid 请求返回 application/json、46 bytes；播放器字幕轨道 0。未获得字幕正文。
 
 ## 结论
 
