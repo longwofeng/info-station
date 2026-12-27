@@ -11,7 +11,7 @@ LIMIT = 8 * 1024 * 1024
 
 def allowed(url):
     p = urlsplit(url)
-    return p.scheme == "https" and p.hostname in HOSTS and not p.username and not p.password and p.port in (None, 443)
+    return p.scheme == "https" and (p.hostname in HOSTS or (p.hostname == 'res.wx.qq.com' and p.path.startswith('/t/wx_fed/we-emoji/'))) and not p.username and not p.password and p.port in (None, 443)
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
