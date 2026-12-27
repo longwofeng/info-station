@@ -3,6 +3,24 @@ import argparse,json,subprocess,math
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
+def extract_selected_frames(video, out, start, rate, ids, size):
+    # Bound FFmpeg's select expression length while preserving chronological frame IDs.
+    for offset in range(0, len(ids), 24):
+        batch = ids[offset:offset + 24]
+        expression = '+'.join(f'eq(n,{i})' for i in batch)
+        pattern = out / f'batch-{offset:06d}-%03d.jpg'
+        filters = [f'fps={rate}:round=up', f"select='{expression}'",
+                   f'scale={size}:{size}:force_original_aspect_ratio=decrease']
+        subprocess.run(['ffmpeg','-v','error','-ss',str(start),'-i',video,
+                        '-vf',','.join(filters),'-fps_mode','passthrough',
+                        '-frames:v',str(len(batch)),str(pattern)],check=True)
+        produced = sorted(out.glob(f'batch-{offset:06d}-*.jpg'))
+        if len(produced) != len(batch):
+            raise ValueError(f'incomplete frame batch: {len(produced)}/{len(batch)}')
+        for j, path in enumerate(produced):
+            path.rename(out / f'f{offset+j+1:06d}.jpg')
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('video')
@@ -35,10 +53,13 @@ def main():
         stats=dict(inspected=count,visual=len(visual),ocr_candidates=len(words))
         ids=sorted(set(visual+words))
         if not ids: raise ValueError('empty video')
-        filters=[f'fps={rate}:round=up',"select='"+'+'.join(f'eq(n,{i})' for i in ids)+"'"]
+        filters=None
     size=800 if a.global_scan and not a.ocr else 1080
-    filters.append(f'scale={size}:{size}:force_original_aspect_ratio=decrease')
-    subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-vf',','.join(filters),'-fps_mode','passthrough','-frames:v',str(len(ids) if a.global_scan else max(1,math.ceil(a.seconds*rate))),str(a.out/'f%06d.jpg')],check=True)
+    if a.global_scan:
+        extract_selected_frames(a.video,a.out,a.start,rate,ids,size)
+    else:
+        filters.append(f'scale={size}:{size}:force_original_aspect_ratio=decrease')
+        subprocess.run(['ffmpeg','-v','error','-ss',str(a.start),'-i',a.video,'-vf',','.join(filters),'-fps_mode','passthrough','-frames:v',str(max(1,math.ceil(a.seconds*rate))),str(a.out/'f%06d.jpg')],check=True)
     files=sorted(a.out.glob('f*.jpg'))
     if not a.global_scan:
         ids=visual=words=list(range(len(files)))
