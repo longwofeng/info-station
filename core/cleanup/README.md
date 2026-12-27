@@ -1,3 +1,3 @@
-# 自动清理
+# 公共清理
 
-预留：统一到期与容量清理。现有清理仍由正式视频工作流执行。
+[expire_artifacts.py](expire_artifacts.py) 从原正式工作流原样提取，使用 GH_TOKEN、GITHUB_REPOSITORY、GITHUB_RUN_ID。保留 review 5 天、其他 1 天、400 MiB 压力阈值及原删除优先级，排除当前运行。由有 actions:write 权限的工作流调用；不在本地直接执行真实删除。
