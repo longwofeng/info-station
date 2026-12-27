@@ -1,1 +1,7 @@
-{"url":"https://b23.tv/sNaRpRR","level":"L2","ocr":true,"speech":true}
+{
+  "url": "https://www.bilibili.com/video/BV1J8SYzvEia",
+  "level": "L2",
+  "ocr": false,
+  "speech": false,
+  "request_id": "article-integration-video-regression"
+}
