@@ -93,7 +93,7 @@ jobs:
           import os,re
           from pathlib import Path
           from sys import path
-          path.insert(0,'scripts')
+          path.insert(0,'modules/video/providers/bilibili')
           from bilibili_share_resolve import resolve
           raw=os.environ['VIDEO_INPUT'] or Path('requests/video.txt').read_text().strip()
           import json
@@ -139,7 +139,7 @@ jobs:
         env:
           REUSE: ${{ steps.resolve.outputs.reuse }}
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/reuse.py
+        run: python core/storage/reuse.py
       - name: Install Playwright for Bilibili
         if: env.is_bilibili == 'true' && (env.REUSED != 'true' || env.SUBS != 'true')
         run: |
@@ -150,7 +150,7 @@ jobs:
         env:
           VIDEO_URL: ${{ env.VF_URL }}
         run: |
-          python scripts/bilibili_browser_fetch.py "$VIDEO_URL"
+          python modules/video/providers/bilibili/bilibili_browser_fetch.py "$VIDEO_URL"
           if test -s output/audio-only.m4s; then
           ffmpeg -hide_banner -loglevel error -y -i output/video-only.m4s -i output/audio-only.m4s -map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -movflags +faststart output/video.mp4
           else
@@ -162,7 +162,7 @@ jobs:
         continue-on-error: true
         env:
           VIDEO_URL: ${{ env.VF_URL }}
-        run: python scripts/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
+        run: python modules/video/providers/bilibili/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
         if: env.is_bilibili == 'false' && !contains(env.VF_URL, 'bilibili.com')
         env:
@@ -217,7 +217,7 @@ jobs:
           SPEECH: ${{ steps.resolve.outputs.speech || inputs.speech }}
           GH_TOKEN: ${{ github.token }}
           REUSE: ${{ steps.resolve.outputs.reuse }}
-        run: python scripts/reuse_tracks.py
+        run: python core/storage/reuse_tracks.py
       - name: Optional clip boards and independent text tracks
         id: enhance
         if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
@@ -241,20 +241,20 @@ jobs:
           if [[ "$OCR" == true && "$CACHED_OCR" != true ]]; then
             if python -m pip install rapidocr-onnxruntime; then args+=(--ocr); else echo "::warning::OCR unavailable"; fi
           fi
-          time python scripts/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}"
+          time python modules/video/reading/enhanced_review.py output/video.mp4 output/enhanced --grid "$GRID" --fps "$FPS" --start "$START" --seconds "$LENGTH" "${args[@]}"
           if [[ "$CACHED_OCR" == true ]]; then cp saved-ocr.json output/enhanced/ocr.json; fi
           if [[ "$CACHED_SPEECH" == true ]]; then
             cp saved-asr.json output/enhanced/asr.json
           elif [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
             python -m pip install sherpa-onnx numpy
             curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
-            python scripts/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
+            python modules/video/reading/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
           fi
       - name: Combine available tracks into timed segments
         if: always() && hashFiles('output/enhanced/index.json') != ''
         continue-on-error: true
         id: combine
-        run: python scripts/timeline.py
+        run: python modules/video/reading/timeline.py
       - uses: actions/upload-artifact@v4
         if: env.is_bilibili == 'true'
         with:

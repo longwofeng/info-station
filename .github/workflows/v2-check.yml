@@ -1,7 +1,7 @@
 name: V2 check
 on:
   push:
-    paths: ['.github/workflows/v2-check.yml']
+    paths: ['.github/workflows/v2-check.yml', 'modules/video/reading/**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,15 +16,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg fonts-dejavu-core
           python -m pip install pillow rapidocr-onnxruntime sherpa-onnx
-          python scripts/check_reading.py
+          python modules/video/reading/check_reading.py
           ffmpeg -loglevel error -f lavfi -i "testsrc2=size=480x800:rate=15,drawtext=text=HELLO:fontsize=70:fontcolor=white:box=1:boxcolor=black" -t 5 test.mp4
           for grid in 2x2 2x3 3x3 4x4; do
-            python scripts/enhanced_review.py test.mp4 "$grid" --grid "$grid" --start 1 --seconds 3 --fps 3
+            python modules/video/reading/enhanced_review.py test.mp4 "$grid" --grid "$grid" --start 1 --seconds 3 --fps 3
           done
-          python scripts/enhanced_review.py test.mp4 read --ocr --seconds 2
+          python modules/video/reading/enhanced_review.py test.mp4 read --ocr --seconds 2
           cat read/ocr.json
           curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
-          python scripts/speech_clip.py sherpa-*/test_wavs/zh.wav sherpa-*/ read/asr.json 0 30
+          python modules/video/reading/speech_clip.py sherpa-*/test_wavs/zh.wav sherpa-*/ read/asr.json 0 30
           cat read/asr.json
           python - <<'PY'
           import json

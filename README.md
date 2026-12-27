@@ -12,7 +12,7 @@
 
 [整体架构](docs/architecture/) · [项目资料](docs/) · [外部参考](docs/external-references/) · [公共基础设施](core/) · [第三方源码](third_party/) · [测试](tests/) · [历史归档](archive/)
 
-当前已建立目标目录骨架，原有视频脚本、请求和工作流仍在原路径运行，尚未迁移。以下保留完整视频使用说明。
+当前视频源码已迁入 modules/video 与 core/storage；请求及工作流入口保持不变。以下保留完整视频使用说明。
 
 ## 视频阅读使用说明
 
@@ -71,4 +71,4 @@
 
 [R02 实测和局限](docs/V2_PROGRESS.md) · [增强阅读架构与实现](docs/ENHANCED_READING.md) · 语音转录、连续抽帧、分镜拼图与画面文字识别
 
-[正式工作流](.github/workflows/video-fetcher.yml) · [链接解析](scripts/bilibili_share_resolve.py) · [处理脚本](scripts/) · [故障速查与历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
+[正式工作流](.github/workflows/video-fetcher.yml) · [链接解析](modules/video/providers/bilibili/bilibili_share_resolve.py) · [处理脚本](modules/video/) · [故障速查与历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
