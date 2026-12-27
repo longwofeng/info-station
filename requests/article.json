@@ -1,4 +1,5 @@
 {
   "url": "https://mp.weixin.qq.com/s/rRvn-SqsidT7w3XEZWgCjw",
-  "images": true
+  "images": false,
+  "request_id": "article-final-text-only"
 }

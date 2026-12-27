@@ -1,0 +1,30 @@
+name: Cleanup check
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cleanup-check.yml','core/cleanup/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo disposable > cleanup-test.txt
+      - uses: actions/upload-artifact@v4
+        id: fixture
+        with:
+          name: cleanup-test-${{ github.run_id }}
+          path: cleanup-test.txt
+          retention-days: 1
+      - name: Delete only this disposable artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEANUP_TEST_ARTIFACT_ID: ${{ steps.fixture.outputs.artifact-id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CLEANUP_TEST_ARTIFACT_ID" --jq .id
+          python3 core/cleanup/expire_artifacts.py
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" > remaining.json
+          python3 -c 'import json,os; assert all(str(a["id"]) != os.environ["CLEANUP_TEST_ARTIFACT_ID"] for a in json.load(open("remaining.json"))["artifacts"]); print("DELETE_READBACK_PASS")'
