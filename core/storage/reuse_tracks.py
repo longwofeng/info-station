@@ -15,6 +15,10 @@ def restore():
     subprocess.run(['gh','run','download',run,'-n','review','-D','prior'],check=True)
     if not (folder/'index.json').is_file():
         return
+    prior=json.loads(Path('prior/video-metadata.json').read_text())
+    current=json.loads(Path('output/video-metadata.json').read_text())
+    if not current.get('cid') or any(str(prior.get(k))!=str(current.get(k)) for k in ('bvid','cid')):
+        return
     meta = json.loads((folder/'index.json').read_text())
     mode = env.get('LEVEL') or 'L3'
     if meta.get('mode') != mode:
@@ -30,7 +34,9 @@ def restore():
                 continue
             if name=='ocr' and meta['fps'] != (max(2,rate) if mode=='L2' else rate):
                 continue
-            json.loads(path.read_text())
+            data=json.loads(path.read_text())
+            if name=='asr' and not (data.get('cues') or data.get('status')=='NO_AUDIO'):
+                continue
             shutil.copyfile(path,'saved-'+path.name)
             print('CACHED_'+flag+'=true',file=output)
             print('Reusing',name,'from',run)
