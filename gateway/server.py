@@ -325,5 +325,68 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self.reply(400 if isinstance(e,(TypeError,ValueError)) else 502,dict(error=error(e)))
 
+
+def verify_public():
+    # Temporary acceptance run. Never send environment credentials to the public URL.
+    from urllib.request import HTTPRedirectHandler, build_opener
+    class Direct(HTTPRedirectHandler):
+        def redirect_request(self,*args):
+            return None
+    temp=secrets.token_urlsafe(40)
+    keys.append(temp)
+    def post(path,data,key=temp):
+        req=Request('https://info-station-gateway.onrender.com/'+path,json.dumps(data).encode(),
+                    {'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json, text/event-stream'})
+        with build_opener(Direct).open(req,timeout=95) as r:
+            return json.load(r)
+    def rpc(method,**params):
+        result=post('mcp',dict(jsonrpc='2.0',id=1,method=method,params=params))['result']
+        if result.get('isError'):
+            print('CHECK error',result['content'][0]['text'][:80],flush=True)
+            raise RuntimeError
+        return result
+    try:
+        for _ in range(60):
+            time.sleep(5)
+            try:
+                rpc('initialize',protocolVersion='2025-06-18')
+                break
+            except OSError:
+                continue
+        else:
+            raise TimeoutError
+        try:
+            post('v1/status',{},'wrong')
+            raise RuntimeError
+        except HTTPError as e:
+            assert e.code==401
+        print('CHECK auth 401; tools',len(rpc('tools/list')['tools']),flush=True)
+        spec=dict(url='https://b23.tv/3J33Pxk',level='L2')
+        task=post('v1/submit',spec)['task']
+        print('CHECK submitted',task,flush=True)
+        for _ in range(40):
+            r=post('v1/status',dict(task=task,wait=20))
+            print('CHECK run',r.get('run'),r['status'],flush=True)
+            if 'artifacts' in r:
+                break
+        assert r['status']=='success'
+        def call(op,**kw):
+            return rpc('tools/call',name=op,arguments=dict(task=task,**kw))['content']
+        data=call('overview')
+        texts=json.loads(data[0]['text'])['text']
+        images=sum(b['type']=='image' for b in data)
+        files=json.loads(call('list',start=0,end=15)[0]['text'])['files']
+        board=next(i['file'] for i in files if i['mime']=='image/jpeg')
+        chunk=call('read',file=board)
+        assert images>=6 and 'enhanced/index.json' in texts
+        assert post('v1/submit',spec)['task']==task
+        print('CHECK PASS L2',images,list(texts),board,chunk[-1]['type'],'dedup',flush=True)
+    except Exception as exc:
+        print('CHECK failed',type(exc).__name__,getattr(exc,'code',None),flush=True)
+    finally:
+        keys.remove(temp)
+
 if __name__=='__main__':
+    if os.getenv('RENDER_SERVICE_ID')=='srv-dcpsgpsipgvc73brfek0':
+        threading.Thread(target=verify_public,daemon=True).start()
     ThreadingHTTPServer((os.getenv('BIND','127.0.0.1'),int(os.getenv('PORT','8080'))),Handler).serve_forever()
