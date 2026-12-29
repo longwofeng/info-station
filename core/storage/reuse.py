@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
 
@@ -29,8 +30,11 @@ def restore():
     except OSError:
         data={}
     if not data.get('pages'):
-        subprocess.run(['python','-m','pip','install','playwright'],check=True)
-        subprocess.run(['python','-m','playwright','install','--with-deps','chromium'],check=True)
+        subprocess.run([sys.executable,'-m','pip','install','playwright'],check=True)
+        subprocess.run([sys.executable,'-m','playwright','install','--with-deps','chromium'],check=True)
+        import site, importlib
+        site.main()
+        importlib.invalidate_caches()
         from playwright.sync_api import sync_playwright
         with sync_playwright() as pw:
             browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
