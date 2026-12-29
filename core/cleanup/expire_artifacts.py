@@ -19,7 +19,7 @@ def remove(a):
     subprocess.run(['gh','api','--method','DELETE',api+'/'+str(a['id'])],check=True)
     del items[a['id']]
 for a in list(items.values()):
-    days = 5 if a['name']=='review' else 1
+    days = 1
     if eligible(a) and (test_id or now-stamp(a) >= timedelta(days=days)):
         remove(a)
 total = sum(a['size_in_bytes'] for a in items.values())
