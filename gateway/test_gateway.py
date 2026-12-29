@@ -86,10 +86,10 @@ class Gateway(unittest.TestCase):
         s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),123))
         s.db.commit()
         def fake(path,data=None,binary=False):
-            if path.startswith('runs/'):
-                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
             if path.endswith('/artifacts'):
                 return dict(artifacts=[dict(name='review',id=1,expired=False)])
+            if path.startswith('runs/'):
+                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
             if binary:
                 return io.BytesIO(buf.getvalue())
             raise AssertionError(path)
