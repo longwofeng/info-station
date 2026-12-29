@@ -4,9 +4,39 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-keys = os.environ['STATION_KEYS'].split(',')
-if min(map(len, keys)) < 32:
-    raise RuntimeError('Use independent random keys of at least 32 characters')
+def load_keys(env):
+    # Only explicit namespaces. Never promote unrelated provider secrets.
+    result={}
+    for name,value in env.items():
+        personal=name in ('STATION_KEYS','A_Hua_DSH_KEYS') or re.fullmatch(r'STATION_PERSON_[A-Za-z0-9_]+',name)
+        shared=name=='STATION_SHARED_KEYS' or re.fullmatch(r'STATION_GROUP_[A-Za-z0-9_]+',name)
+        if not personal and not shared:
+            continue
+        for key in value.split(','):
+            key=key.strip()
+            if not re.fullmatch(r'[!-~]{32,}',key) or key==env.get('GH_TOKEN'):
+                print('Station: ignored invalid key in',name,flush=True)
+                continue
+            digest=hashlib.sha256(('Bearer '+key).encode()).hexdigest()
+            if digest in result and result[digest]!=bool(shared):
+                raise RuntimeError('Separate personal and shared credentials required')
+            result[digest]=bool(shared)
+    if not result:
+        raise RuntimeError('No valid station credentials')
+    return result
+
+def identity(auth,member):
+    digest=hashlib.sha256(auth).hexdigest()
+    if digest not in credentials:
+        return None
+    if not credentials[digest] or not member:
+        return digest
+    if not re.fullmatch(r'[A-Za-z0-9_.-]{1,64}',member):
+        return None
+    return digest+':'+hashlib.sha256(member.encode()).hexdigest()
+
+credentials=load_keys(os.environ)
+keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
 lock = threading.Lock()
 db = sqlite3.connect(os.getenv('STATION_DB', ':memory:'), check_same_thread=False)
@@ -108,7 +138,10 @@ def submit(owner,a):
                     ('article-review' if 'images' in d else 'review') in old['artifacts']):
                     return old
                 break
-        check(sum(x[3]>now-3600 for x in rows)<30,'hourly limit')
+        group=owner.split(':',1)[0]
+        used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
+                        (now-3600,group,group+':*')).fetchone()[0]
+        check(used<30,'hourly limit')
         if 'level' in d:
             for row in rows:
                 if row[3]>now-86400 and json.loads(row[2])['url']==d['url']:
@@ -304,11 +337,16 @@ class Handler(BaseHTTPRequestHandler):
         if 'Origin' in self.headers and self.headers['Origin']!=os.getenv('STATION_ORIGIN'):
             return self.reply(403)
         auth=self.headers.get('Authorization','').encode()
-        if not any(hmac.compare_digest(auth,('Bearer '+k).encode()) for k in keys):
+        member=self.headers.get('X-Station-User','')
+        owner=identity(auth,member)
+        if not owner or len(self.headers.get_all('Authorization',[]))!=1 or len(self.headers.get_all('X-Station-User',[]))>1:
             return self.reply(401)
         if self.path=='/mcp' and self.headers.get('MCP-Protocol-Version','2025-03-26') not in ('2025-03-26','2025-06-18','2025-11-25'):
             return self.reply(400)
-        owner=hashlib.sha256(auth).hexdigest()
+        if self.path=='/v1/whoami':
+            shared=credentials[owner.split(':')[0]]
+            self.close_connection=True
+            return self.reply(200,dict(mode='shared' if shared else 'personal',member=member if shared else ''))
         try:
             size=int(self.headers.get('Content-Length',0))
             check(0<size<=16384)
@@ -326,4 +364,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(400 if isinstance(e,(TypeError,ValueError)) else 502,dict(error=error(e)))
 
 if __name__=='__main__':
+    print('Station ready: personal=%d shared=%d named_legacy_active=%s' % (
+        len(credentials)-sum(credentials.values()),sum(credentials.values()),
+        bool(os.getenv('A_Hua_DSH_KEYS')) and any(identity(('Bearer '+v.strip()).encode(),'') for v in os.environ['A_Hua_DSH_KEYS'].split(','))),flush=True)
     ThreadingHTTPServer((os.getenv('BIND','127.0.0.1'),int(os.getenv('PORT','8080'))),Handler).serve_forever()

@@ -67,3 +67,34 @@ class Gateway(unittest.TestCase):
         self.assertIn('tools',rpc('initialize')['capabilities'])
         self.assertEqual(len(rpc('tools/list')['tools']),5)
         self.assertEqual(rpc('tools/call',name='overview',arguments=dict(task=t))['content'][-1]['type'],'image')
+        cfg={'STATION_KEYS':'a'*32+','+'b'*32,'A_Hua_DSH_KEYS':'c'*32,
+             'STATION_GROUP_team':'d'*32,'OTHER_KEYS':'e'*32,'STATION_PERSON_one':'f'*32}
+        with patch.object(s,'credentials',s.load_keys(cfg)):
+            for k in 'abcf':
+                self.assertEqual(json.loads(post('v1/whoami',{},k*32))['mode'],'personal')
+            with self.assertRaises(HTTPError):
+                post('v1/whoami',{},'e'*32)
+            def shared(user):
+                return dict(key='d'*32,**{'X-Station-User':user})
+            for label in ('','alice','bob'):
+                opts=shared(label)
+                self.assertEqual(json.loads(post('v1/whoami',{},**opts)),dict(mode='shared',member=label))
+                tid=json.loads(post('v1/submit',self.a,**opts))['task']
+                body=dict(jsonrpc='2.0',id=2,method='tools/call',params=dict(name='status',arguments=dict(task=tid)))
+                self.assertFalse(json.loads(post('mcp',body,**opts))['result'].get('isError'))
+                self.assertTrue(json.loads(post('mcp',body,**shared('other')))['result']['isError'])
+            self.assertEqual(len(self.inputs),4)
+            with self.assertRaises(HTTPError):
+                post('v1/whoami',{},**shared('invalid!'))
+
+    def test_quota(self):
+        for i in range(30):
+            s.submit('group:'+str(i),self.a)
+        self.assertRaisesRegex(ValueError,'hourly limit',s.submit,'group:new',self.a)
+        self.assertIn('task',s.submit('other',self.a))
+
+    def test_config(self):
+        with self.assertRaises(RuntimeError):
+            s.load_keys({'STATION_KEYS':'x'*32,'STATION_SHARED_KEYS':'x'*32})
+        with self.assertRaises(RuntimeError):
+            s.load_keys({'GH_TOKEN':'x'*32,'STATION_KEYS':'x'*32})
