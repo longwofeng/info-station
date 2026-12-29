@@ -38,9 +38,9 @@ POST /v1/下列操作名，头部 Authorization: Bearer YOUR-KEY 和 Content-Typ
 |read|{"task":"TASK","file":"enhanced/index.json","offset":0}|API 每块最多 1 MiB，按 next 字节位置继续，分别解码 Base64 后拼合。MCP 直接返回文字或完整小图|
 |raw|{"task":"TASK","artifact":"fetched-video","file":"video.mp4"}|仅 API，下载单个文件。先用 list 核对文件名|
 
-视频支持规范 BV 链接（可带 p）或 b23.tv 短链。公众号用 /s/标识 形式。增强选项见[视频手册](../docs/modules/video/USAGE.md)。artifact 默认 review 或 article-review。未完成时返回任务状态，wait 默认 0，最大 45 秒。dispatch_unknown 请先由管理员按任务号核对工作流，避免重复消耗。failure 时仍可能存在部分素材。请求参数错误 400，密钥错误 401，来源拒绝 403，上游错误 502。
+视频支持规范 BV 链接（可带 p）或 b23.tv 短链。公众号用 /s/标识 形式。增强选项见[视频手册](../docs/modules/video/USAGE.md)。artifact 默认 review 或 article-review。未完成时返回任务状态，wait 默认 0，最大 45 秒。dispatch_unknown 表示派发请求结果不确定：继续用原 task 查询，服务不会因同一请求自动重派发；请先按任务号核对工作流，切勿重复提交。GitHub Actions 的 cancelled、failure、timed_out 等结论按原状态返回；失败时仍可能存在部分素材。工作流 success 但预期 review/article-review 不存在时返回 artifact_missing；若该产物已过期则返回 artifact_expired。只有 artifact_state=available 才表示预期阅读产物可用。请求参数错误 400，密钥错误 401，来源拒绝 403，上游错误 502。
 
-同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。当前网关使用全局锁保护共享 SQLite 连接，GitHub 上游请求期间也可能暂时串行化其他操作；并发上限只能控制资源占用，不能消除此锁竞争。产物依原有清理策略可能提前失效。单次 GitHub 产物 ZIP 下载限 512 MiB；校验最多 10,000 个成员、单文件解压上限 1 GiB、总解压上限 2 GiB，并拒绝超过 1000:1 的超高压缩比大文件。overview 总文本最多 256 KiB、最多返回 8 张图片且图片总量不超过 4 MiB；list 最多枚举 5,000 个文件，增强索引限 4 MiB。read 仍按 1 MiB 分块并通过 next 续读；raw 单文件下载限 512 MiB。超限时缩小查询范围或使用分块读取；不改变 API/MCP 路由、工具名称及请求格式。免费实例可能休眠，请保留 task。切勿对公众开放注册。
+同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。网关在本地 SQLite 读写期间使用短时锁；GitHub 上游状态查询、派发及产物请求均在锁外执行，避免慢请求长期阻塞其他本地任务操作。产物依原有清理策略可能提前失效。单次 GitHub 产物 ZIP 下载限 512 MiB；校验最多 10,000 个成员、单文件解压上限 1 GiB、总解压上限 2 GiB，并拒绝超过 1000:1 的超高压缩比大文件。overview 总文本最多 256 KiB、最多返回 8 张图片且图片总量不超过 4 MiB；list 最多枚举 5,000 个文件，增强索引限 4 MiB。read 仍按 1 MiB 分块并通过 next 续读；raw 单文件下载限 512 MiB。超限时缩小查询范围或使用分块读取；不改变 API/MCP 路由、工具名称及请求格式。免费实例可能休眠，请保留 task。切勿对公众开放注册。
 
 本地回归用 python -m unittest discover -s gateway。gateway/live.py 会真实消费工作流资源，只用于授权联调。
 

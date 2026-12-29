@@ -125,8 +125,21 @@ def resolve(row):
     check(r['display_title']==tid and r['head_branch']=='main','unexpected run')
     state=dict(task=tid,status=r['conclusion'] or r['status'],run=run)
     if r['status']=='completed':
-        state['artifacts']={x['name']:x['id'] for x in gh(f'runs/{run}/artifacts')['artifacts']
-                            if not x['expired'] and x['name'] in ('review','article-review','fetched-video')}
+        artifact_rows=gh(f'runs/{run}/artifacts')['artifacts']
+        available={x['name']:x['id'] for x in artifact_rows
+                   if not x['expired'] and x['name'] in ('review','article-review','fetched-video')}
+        expected='article-review' if json.loads(spec).get('images') is not None else 'review'
+        state['artifacts']=available
+        if expected in available:
+            state['artifact_state']='available'
+        elif any(x['name']==expected and x['expired'] for x in artifact_rows):
+            state['artifact_state']='expired'
+            if state['status']=='success':
+                state['status']='artifact_expired'
+        else:
+            state['artifact_state']='missing'
+            if state['status']=='success':
+                state['status']='artifact_missing'
     return state
 
 def ticket(owner,kind,stamp):
@@ -160,7 +173,11 @@ def submit(owner,a):
         if row[2]!=spec:
             continue
         old=resolve(row)
-        if ('artifacts' not in old and old['status']!='dispatch_unknown') or (old['status']=='success' and
+        # An uncertain dispatch is not permission to launch a duplicate.
+        # Keep polling the same signed ticket; resolve() can discover a late run.
+        if old['status']=='dispatch_unknown':
+            return old
+        if 'artifacts' not in old or (old['status']=='success' and
             ('article-review' if 'images' in d else 'review') in old['artifacts']):
             return old
         break
