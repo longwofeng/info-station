@@ -8,7 +8,7 @@
 
 [用 Render Blueprint 创建服务](https://dashboard.render.com/blueprint/new?repo=https://github.com/longwofeng/info-station)。检查方案为 Free。仅在平台的 GH_TOKEN 保密字段填写限定 longwofeng/info-station 单仓库的 GitHub fine-grained token，Actions 读写，Metadata 只读。无需 Contents 写入。不要将令牌放入聊天、客户端或仓库。首次部署自动生成 STATION_KEYS，后续可用逗号分隔多个独立随机密钥，每人一个，至少 32 字符。移除相应项即可撤销。关闭自动部署，更新后手动部署。
 
-也可在 Python 3.12 上预设 GH_TOKEN、STATION_KEYS，运行 python gateway/server.py，默认监听 127.0.0.1:8080。公网必须放在 HTTPS 反向代理之后，限制并发、请求速率及读取超时。单进程，可设置 STATION_DB 到持久目录的 SQLite 路径。GET /health 只检查进程。浏览器带 Origin 时需显式设置 STATION_ORIGIN 为唯一可信来源。优先使用服务端 Agent。
+也可在 Python 3.12 上预设 GH_TOKEN、STATION_KEYS，运行 python gateway/server.py，默认监听 127.0.0.1:8080。网关默认最多同时处理 8 个连接，超出时返回 HTTP 503 和 Retry-After: 3；可用 STATION_MAX_CONNECTIONS 调整，范围 1–64。公网必须放在 HTTPS 反向代理之后，并在代理层继续限制请求速率及读取超时。单进程，可设置 STATION_DB 到持久目录的 SQLite 路径。GET /health 只检查进程。浏览器带 Origin 时需显式设置 STATION_ORIGIN 为唯一可信来源。优先使用服务端 Agent。
 
 ## 给使用者
 
@@ -40,7 +40,7 @@ POST /v1/下列操作名，头部 Authorization: Bearer YOUR-KEY 和 Content-Typ
 
 视频支持规范 BV 链接（可带 p）或 b23.tv 短链。公众号用 /s/标识 形式。增强选项见[视频手册](../docs/modules/video/USAGE.md)。artifact 默认 review 或 article-review。未完成时返回任务状态，wait 默认 0，最大 45 秒。dispatch_unknown 请先由管理员按任务号核对工作流，避免重复消耗。failure 时仍可能存在部分素材。请求参数错误 400，密钥错误 401，来源拒绝 403，上游错误 502。
 
-同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。产物依原有清理策略可能提前失效。单个压缩包限 1 GiB，按文件读取仍要从 GitHub 下载对应压缩包。免费实例可能休眠，请保留 task。切勿对公众开放注册。
+同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。当前网关使用全局锁保护共享 SQLite 连接，GitHub 上游请求期间也可能暂时串行化其他操作；并发上限只能控制资源占用，不能消除此锁竞争。产物依原有清理策略可能提前失效。单个压缩包限 1 GiB，按文件读取仍要从 GitHub 下载对应压缩包。免费实例可能休眠，请保留 task。切勿对公众开放注册。
 
 本地回归用 python -m unittest discover -s gateway。gateway/live.py 会真实消费工作流资源，只用于授权联调。
 
