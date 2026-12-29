@@ -1,0 +1,24 @@
+name: Gateway unit tests
+on:
+  push:
+    branches: [main]
+    paths: ['gateway/**', '.github/workflows/gateway-unit.yml']
+  pull_request:
+    paths: ['gateway/**', '.github/workflows/gateway-unit.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile gateway
+        run: python -m py_compile gateway/server.py
+      - name: Run gateway regression
+        working-directory: gateway
+        run: python -m unittest -v test_gateway
