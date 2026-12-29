@@ -20,4 +20,4 @@ with tempfile.TemporaryDirectory() as d:
             r.decode_stream(s)
             if s.result.text.strip():
                 cues.append(dict(start=start+t,end=start+t+len(samples)/16000,text=s.result.text))
-Path(out).write_text(json.dumps(dict(source='SenseVoice',timing='approximate 12s windows',cues=cues),ensure_ascii=False),encoding='utf8')
+Path(out).write_text(json.dumps(dict(source='SenseVoice',status='SUCCESS' if cues else 'NO_SPEECH',timing='approximate 12s windows',cues=cues),ensure_ascii=False),encoding='utf8')
