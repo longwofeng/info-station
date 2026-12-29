@@ -220,11 +220,13 @@ def execute(owner,op,a,raw=False):
     check(type(wait)==int and 0<=wait<=45)
     deadline=time.monotonic()+wait
     while True:
-        with lock:
+        with lock, db:
             row=db.execute('select * from tasks where id=? and owner=?',(a['task'],owner)).fetchone()
             if not row:
                 row=recover(owner,a['task'])
-            state=resolve(row)
+        # GitHub status and artifact lookups can take seconds; never hold the
+        # shared SQLite lock while waiting for the upstream API.
+        state=resolve(row)
         if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
             break
         time.sleep(min(7,max(0,deadline-time.monotonic())))
