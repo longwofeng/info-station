@@ -8,6 +8,7 @@ permissions:
   contents: read
 jobs:
   cleanup:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.modified, 'requests/article.json') || contains(github.event.head_commit.added, 'requests/article.json')
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -30,9 +31,10 @@ jobs:
       - name: Article regression
         run: python3 -m unittest discover -s modules/article -p 'test_*.py'
       - name: Fetch article
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.modified, 'requests/article.json') || contains(github.event.head_commit.added, 'requests/article.json')
         run: python3 modules/article/workflow.py
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.modified, 'requests/article.json') || contains(github.event.head_commit.added, 'requests/article.json'))
         with:
           name: article-review
           path: article-output/
