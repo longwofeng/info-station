@@ -3,7 +3,7 @@ services:
     name: info-station-gateway
     runtime: python
     plan: free
-    autoDeployTrigger: "off"
+    autoDeployTrigger: "checksPass"
     buildCommand: python -m py_compile gateway/server.py
     startCommand: python gateway/server.py
     healthCheckPath: /health
