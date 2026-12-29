@@ -1,10 +1,17 @@
 name: Video Fetcher
+run-name: ${{ inputs.station_id || github.event.head_commit.message || github.workflow }}
 on:
   push:
     branches: [main]
     paths: ['requests/video.txt','requests/review.json']
   workflow_dispatch:
     inputs:
+      station_id:
+        type: string
+        description: Optional external correlation ID
+      station_request:
+        type: string
+        description: Optional public request JSON
       video_url:
         description: 'Public video URL (visible in public workflow history)'
         required: true
@@ -59,6 +66,7 @@ jobs:
       - name: Resolve Bilibili share URL
         id: resolve
         env:
+          STATION_REQUEST: ${{ inputs.station_request }}
           VIDEO_INPUT: ${{ inputs.video_url }}
         run: |
           python - <<'PY'
@@ -72,14 +80,15 @@ jobs:
           event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
           import subprocess
           changed=subprocess.check_output(['git','diff','--name-only','HEAD^','HEAD'],text=True).splitlines() if os.environ['GITHUB_EVENT_NAME']=='push' else []
-          if 'requests/review.json' in changed:
-              d=json.loads(Path('requests/review.json').read_text())
+          external=os.environ.get('STATION_REQUEST')
+          if external or 'requests/review.json' in changed:
+              d=json.loads(external or Path('requests/review.json').read_text())
               raw=d['url']
               level=d.get('level','L3')
               reuse=str(d.get('reuse_run',''))
-              if level not in ('L2','L3') or (reuse and not re.fullmatch('[0-9]+',reuse)): raise ValueError('level or reuse')
+              if level not in ('L1','L2','L3') or (reuse and not re.fullmatch('[0-9]+',reuse)): raise ValueError('level or reuse')
               with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-                  print('level='+level,file=f)
+                  if level!='L1': print('level='+level,file=f)
                   print('reuse='+reuse,file=f)
               opts=dict(grid='auto',fps=1,start=0,seconds=30,ocr=False,speech=False)
               opts.update({k:d[k] for k in opts if k in d})
@@ -87,14 +96,14 @@ jobs:
               if not all(type(opts[k]) is int for k in ('start','seconds')) or opts['start']<0 or not 1<=opts['seconds']<=360 or opts['seconds']*opts['fps']>360: raise ValueError('interval')
               if not all(type(opts[k]) is bool for k in ('ocr','speech')): raise ValueError('flags')
               with open(os.environ['GITHUB_OUTPUT'],'a') as f:
-                  for k,v in opts.items(): print(k+'='+str(v).lower(),file=f)
+                  for k,v in ([] if level=='L1' else opts.items()): print(k+'='+str(v).lower(),file=f)
           if '\n' in raw or '\r' in raw: raise ValueError('ONE_LINE_ONLY')
           try:
               result=resolve(raw)
               url=result['canonical_url']
               is_bili='true'
           except ValueError:
-              if 'requests/review.json' in changed: raise
+              if external or 'requests/review.json' in changed: raise
               if re.search(r'b23\.tv|bili(?:22|23|33|2233)\.cn|bilibili\.com',raw,re.I): raise
               url=raw;is_bili='false'
           if 'bilibili.com/video/BV' in url: is_bili='true'

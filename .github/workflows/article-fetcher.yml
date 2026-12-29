@@ -1,9 +1,17 @@
 name: Article Fetcher
+run-name: ${{ inputs.station_id || github.event.head_commit.message || github.workflow }}
 on:
   push:
     branches: [main]
     paths: ['requests/article.json']
   workflow_dispatch:
+    inputs:
+      station_id:
+        type: string
+        description: Optional external correlation ID
+      station_request:
+        type: string
+        description: Optional public request JSON
 permissions:
   contents: read
 jobs:
@@ -29,6 +37,11 @@ jobs:
         run: python3 third_party/agent-wechat-reader/read_wechat_article.py --self-test
       - name: Article regression
         run: python3 -m unittest discover -s modules/article -p 'test_*.py'
+      - name: Apply external article request
+        if: inputs.station_request != ''
+        env:
+          REQUEST: ${{ inputs.station_request }}
+        run: printf '%s' "$REQUEST" > requests/article.json
       - name: Fetch article
         run: python3 modules/article/workflow.py
       - uses: actions/upload-artifact@v4
