@@ -363,8 +363,43 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as e:
             self.reply(400 if isinstance(e,(TypeError,ValueError)) else 502,dict(error=error(e)))
 
+class BoundedThreadingHTTPServer(ThreadingHTTPServer):
+    """Bound concurrent request threads so slow upstream calls cannot grow without limit."""
+    request_queue_size = 16
+    daemon_threads = True
+
+    def __init__(self, server_address, request_handler, max_connections=8):
+        super().__init__(server_address, request_handler)
+        self._request_slots = threading.BoundedSemaphore(max_connections)
+
+    def process_request(self, request, client_address):
+        if not self._request_slots.acquire(blocking=False):
+            try:
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\nRetry-After: 3\\r\\nContent-Length: 0\\r\\n\\r\\n')
+            except OSError:
+                pass
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._request_slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._request_slots.release()
+
+
 if __name__=='__main__':
     print('Station ready: personal=%d shared=%d named_legacy_active=%s' % (
         len(credentials)-sum(credentials.values()),sum(credentials.values()),
         bool(os.getenv('A_Hua_DSH_KEYS')) and any(identity(('Bearer '+v.strip()).encode(),'') for v in os.environ['A_Hua_DSH_KEYS'].split(','))),flush=True)
-    ThreadingHTTPServer((os.getenv('BIND','127.0.0.1'),int(os.getenv('PORT','8080'))),Handler).serve_forever()
+    try:
+        max_connections = max(1, min(64, int(os.getenv('STATION_MAX_CONNECTIONS', '8'))))
+    except ValueError:
+        raise RuntimeError('STATION_MAX_CONNECTIONS must be an integer')
+    BoundedThreadingHTTPServer((os.getenv('BIND','127.0.0.1'),int(os.getenv('PORT','8080'))),Handler,
+                               max_connections=max_connections).serve_forever()
