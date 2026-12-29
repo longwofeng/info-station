@@ -1,0 +1,14 @@
+name: Article Regression
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/article-fetcher.yml', '.github/workflows/article-regression.yml', 'third_party/agent-wechat-reader/**', 'modules/article/**']
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 third_party/agent-wechat-reader/read_wechat_article.py --self-test
+      - run: python3 -m unittest discover -s modules/article -p 'test_*.py'
