@@ -1,4 +1,4 @@
-import os, unittest, io, zipfile, json
+import os, unittest, io, zipfile, json, socket
 from unittest.mock import patch
 os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
@@ -92,6 +92,17 @@ class Gateway(unittest.TestCase):
             s.submit('group:'+str(i),self.a)
         self.assertRaisesRegex(ValueError,'hourly limit',s.submit,'group:new',self.a)
         self.assertIn('task',s.submit('other',self.a))
+
+    def test_bounded_server_rejects_excess_connections(self):
+        host=s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler,max_connections=1)
+        self.addCleanup(host.server_close)
+        self.assertTrue(host._request_slots.acquire(blocking=False))
+        client,server_socket=socket.socketpair()
+        self.addCleanup(client.close)
+        host.process_request(server_socket,('local',0))
+        response=client.recv(1024)
+        self.assertIn(b'503 Service Unavailable',response)
+        host._request_slots.release()
 
     def test_config(self):
         with self.assertRaises(RuntimeError):
