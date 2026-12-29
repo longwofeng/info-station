@@ -1,4 +1,4 @@
-import os, unittest, io, zipfile, json, socket
+import os, unittest, io, zipfile, json, socket, time
 from unittest.mock import patch
 os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
@@ -39,6 +39,29 @@ class Gateway(unittest.TestCase):
         s.db.execute('delete from tasks')
         self.assertRaises(ValueError,s.execute,'b','status',dict(task=t))
         self.assertEqual(s.execute('a','status',dict(task=t))['run'],1)
+
+    def test_github_lookup_does_not_hold_database_lock(self):
+        import threading
+        tid='lock-test'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),123))
+        s.db.commit()
+        entered=threading.Event()
+        release=threading.Event()
+        def slow(path,data=None,binary=False):
+            entered.set()
+            release.wait(2)
+            return dict(display_title=tid,head_branch='main',status='in_progress',conclusion=None)
+        with patch.object(s,'gh',slow):
+            worker=threading.Thread(target=s.execute,args=('a','status',dict(task=tid)))
+            worker.start()
+            self.assertTrue(entered.wait(1))
+            acquired=s.lock.acquire(timeout=0.2)
+            self.assertTrue(acquired,'database lock held during GitHub request')
+            if acquired:
+                s.lock.release()
+            release.set()
+            worker.join(2)
+            self.assertFalse(worker.is_alive())
 
     def test_validate(self):
         for changes in [dict(url='http://localhost'),dict(url=self.a['url']+'?token=secret'),dict(level='L3',fps=10,seconds=37),dict(reuse_run=1)]:

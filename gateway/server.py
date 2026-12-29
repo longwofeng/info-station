@@ -98,8 +98,9 @@ def resolve(row):
                 break
         if not run:
             return dict(task=tid,status='pending' if time.time()-created<180 else 'dispatch_unknown')
-        db.execute('update tasks set run=? where id=?',(run,tid))
-        db.commit()
+        with lock, db:
+            db.execute('update tasks set run=? where id=?',(run,tid))
+            db.commit()
     r=gh(f'runs/{run}')
     check(r['display_title']==tid and r['head_branch']=='main','unexpected run')
     state=dict(task=tid,status=r['conclusion'] or r['status'],run=run)
@@ -128,45 +129,70 @@ def submit(owner,a):
     d=spec_for(a)
     spec=json.dumps(d,sort_keys=True)
     now=time.time()
-    with lock,db:
+
+    # Snapshot candidate rows under the DB lock, then perform all GitHub I/O
+    # without holding it. Other callers can continue using the local task DB.
+    with lock, db:
         db.execute('delete from tasks where created<?',(now-5*86400,))
         rows=db.execute('select * from tasks where owner=? order by created desc',(owner,)).fetchall()
+
+    for row in rows:
+        if row[2]!=spec:
+            continue
+        old=resolve(row)
+        if ('artifacts' not in old and old['status']!='dispatch_unknown') or (old['status']=='success' and
+            ('article-review' if 'images' in d else 'review') in old['artifacts']):
+            return old
+        break
+
+    reuse_run=None
+    if 'level' in d:
         for row in rows:
-            if row[2]==spec:
+            if row[3]>now-86400 and json.loads(row[2]).get('url')==d['url']:
                 old=resolve(row)
-                if ('artifacts' not in old and old['status']!='dispatch_unknown') or (old['status']=='success' and
-                    ('article-review' if 'images' in d else 'review') in old['artifacts']):
-                    return old
-                break
+                if old['status']=='success' and 'fetched-video' in old.get('artifacts',{}):
+                    reuse_run=old['run']
+                    break
+
+    # Recheck under the lock before reserving. This closes the race where two
+    # simultaneous identical submissions both observed an empty task list.
+    with lock, db:
+        recent=db.execute('select * from tasks where owner=? and spec=? order by created desc',
+                          (owner,spec)).fetchall()
+        if recent:
+            newest=recent[0]
+            if now-newest[3]<180:
+                return dict(task=newest[0],status='pending',poll_seconds=7)
         group=owner.split(':',1)[0]
         used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
                         (now-3600,group,group+':*')).fetchone()[0]
         check(used<30,'hourly limit')
-        if 'level' in d:
-            for row in rows:
-                if row[3]>now-86400 and json.loads(row[2])['url']==d['url']:
-                    old=resolve(row)
-                    if old['status']=='success' and 'fetched-video' in old['artifacts']:
-                        d['reuse_run']=old['run']
-                        break
+        if reuse_run:
+            d['reuse_run']=reuse_run
         tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
         inputs=dict(station_id=tid,station_request=json.dumps(d))
         if 'level' in d:
             inputs['video_url']=d['url']
         db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
         db.commit()
-        try:
-            result=gh('workflows/'+workflow(d)+'/dispatches',dict(ref='main',inputs=inputs))
-        except HTTPError as e:
-            if 400<=e.code<500:
+
+    # Dispatch is deliberately outside the DB lock. Persist the returned run
+    # identifier under the lock after the network request completes.
+    try:
+        result=gh('workflows/'+workflow(d)+'/dispatches',dict(ref='main',inputs=inputs))
+    except HTTPError as e:
+        if 400<=e.code<500:
+            with lock, db:
                 db.execute('delete from tasks where id=?',(tid,))
                 db.commit()
-                raise
-            result={}
-        except (OSError,ValueError):
-            result={}
+            raise
+        result={}
+    except (OSError,ValueError):
+        result={}
+    with lock, db:
         db.execute('update tasks set run=? where id=?',(result.get('workflow_run_id'),tid))
-        return dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
+        db.commit()
+    return dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
 
 def catalog(z,a):
     files=[i for i in z.infolist() if not i.is_dir()]
@@ -194,11 +220,13 @@ def execute(owner,op,a,raw=False):
     check(type(wait)==int and 0<=wait<=45)
     deadline=time.monotonic()+wait
     while True:
-        with lock:
+        with lock, db:
             row=db.execute('select * from tasks where id=? and owner=?',(a['task'],owner)).fetchone()
             if not row:
                 row=recover(owner,a['task'])
-            state=resolve(row)
+        # GitHub status and artifact lookups can take seconds; never hold the
+        # shared SQLite lock while waiting for the upstream API.
+        state=resolve(row)
         if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
             break
         time.sleep(min(7,max(0,deadline-time.monotonic())))
