@@ -252,7 +252,7 @@ jobs:
             output/enhanced/board-*.jpg
             output/enhanced/*.json
             output/subtitles/**/*.srt
-          retention-days: 5
+          retention-days: 1
       - name: Upload video and available metadata
         uses: actions/upload-artifact@v4
         with:
