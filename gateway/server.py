@@ -78,6 +78,22 @@ def resolve(row):
                             if not x['expired'] and x['name'] in ('review','article-review','fetched-video')}
     return state
 
+def ticket(owner,kind,stamp):
+    prefix=f'station-{kind}-{stamp}'
+    return prefix+'-'+hmac.digest(owner.encode(),prefix.encode(),'sha256').hex()[:32]
+
+def recover(owner,tid):
+    # The public run name cannot be used with a different key.
+    match=re.fullmatch(r'station-([av])-(\d{10}[a-f0-9]{16})-[a-f0-9]{32}',tid)
+    check(match and hmac.compare_digest(ticket(owner,*match.groups()),tid),'unknown task')
+    created=int(match[2][:10])
+    check(time.time()-created<5*86400,'expired task')
+    spec={'url':'','images':True} if match[1]=='a' else {'url':''}
+    row=(tid,owner,json.dumps(spec),created,None)
+    db.execute('insert into tasks values(?,?,?,?,?)',row)
+    db.commit()
+    return row
+
 def submit(owner,a):
     d=spec_for(a)
     spec=json.dumps(d,sort_keys=True)
@@ -88,7 +104,7 @@ def submit(owner,a):
         for row in rows:
             if row[2]==spec:
                 old=resolve(row)
-                if 'artifacts' not in old or (old['status']=='success' and
+                if ('artifacts' not in old and old['status']!='dispatch_unknown') or (old['status']=='success' and
                     ('article-review' if 'images' in d else 'review') in old['artifacts']):
                     return old
                 break
@@ -100,7 +116,7 @@ def submit(owner,a):
                     if old['status']=='success' and 'fetched-video' in old['artifacts']:
                         d['reuse_run']=old['run']
                         break
-        tid='station-'+secrets.token_hex(16)
+        tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
         inputs=dict(station_id=tid,station_request=json.dumps(d))
         if 'level' in d:
             inputs['video_url']=d['url']
@@ -147,7 +163,8 @@ def execute(owner,op,a,raw=False):
     while True:
         with lock:
             row=db.execute('select * from tasks where id=? and owner=?',(a['task'],owner)).fetchone()
-            check(row,'unknown task')
+            if not row:
+                row=recover(owner,a['task'])
             state=resolve(row)
         if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
             break
@@ -276,6 +293,10 @@ class Handler(BaseHTTPRequestHandler):
             shutil.copyfileobj(f,self.wfile)
         return True
 
+    def setup(self):
+        self.request.settimeout(120)
+        super().setup()
+
     def do_GET(self):
         self.reply(200,{'ok':True}) if self.path=='/health' else self.reply(405)
 
@@ -285,6 +306,8 @@ class Handler(BaseHTTPRequestHandler):
         auth=self.headers.get('Authorization','').encode()
         if not any(hmac.compare_digest(auth,('Bearer '+k).encode()) for k in keys):
             return self.reply(401)
+        if self.path=='/mcp' and self.headers.get('MCP-Protocol-Version','2025-03-26') not in ('2025-03-26','2025-06-18','2025-11-25'):
+            return self.reply(400)
         owner=hashlib.sha256(auth).hexdigest()
         try:
             size=int(self.headers.get('Content-Length',0))

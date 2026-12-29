@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: info-station-gateway
+    runtime: python
+    plan: free
+    autoDeployTrigger: "off"
+    buildCommand: python -m py_compile gateway/server.py
+    startCommand: python gateway/server.py
+    healthCheckPath: /health
+    envVars:
+      - key: BIND
+        value: 0.0.0.0
+      - key: STATION_KEYS
+        generateValue: true
+      - key: GH_TOKEN
+        sync: false
