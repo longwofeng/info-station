@@ -129,7 +129,7 @@ images 默认 false，仅获取正文与图片地址；true 下载支持的图�
 
 ## 项目导航
 
-- [整体架构 V0.2](docs/architecture/INFO_STATION_V0.2.md) · [项目资料](docs/)
+- [整体架构 V0.2](docs/architecture/INFO_STATION_V0.2.md) · [外部执行环境隐私保护方案](docs/security/EXTERNAL_EXECUTION_PRIVACY_PLAN.md) · [项目资料](docs/)
 - [视频增强阅读](docs/ENHANCED_READING.md) · [文章研发回执](docs/modules/article/ARTICLE_FETCHER_01.md)
 - [公共基础设施](core/) · [外部参考](docs/external-references/) · [第三方原始源码](third_party/)
 - [测试](tests/) · [历史归档](archive/) · [历史记录](docs/HISTORY.md) · [MIT 许可](LICENSE)
