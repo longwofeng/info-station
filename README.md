@@ -2,6 +2,66 @@
 
 面向 AI Agent 的轻量级信息中转工具：按需获取公开网络内容，整理为可阅读材料，临时保存并自动清理。用户分享链接，助手按需读取；驿站不额外调用大模型，也不承担长期内容收藏。
 
+## 直接使用信息驿站
+
+**[还没有访问密钥？到这里留言申请 →](https://github.com/longwofeng/info-station/issues/1)**　·　[接口参数和示例](gateway/#http-api)　·　[检查服务状态](https://info-station-gateway.onrender.com/health)
+
+已有密钥可直接接入，无需自己部署、开通模型 API 或提供 GitHub 令牌。调用服务无需 GitHub 账号，公开留言需要登录 GitHub。只提交公开链接，工作流记录和素材可能公开可见。
+
+| 接入方式 | 地址 |
+| --- | --- |
+| 远程 MCP（Streamable HTTP） | `https://info-station-gateway.onrender.com/mcp` |
+| HTTP API 基础地址 | `https://info-station-gateway.onrender.com/v1/` |
+
+### 方式一 · 给 AI 客户端配置 MCP
+
+在客户端添加远程 MCP 服务。选择 HTTP，填写上方 MCP 地址，添加请求头 `Authorization`，值为 `Bearer YOUR-KEY`。把 `YOUR-KEY` 换成驿站密钥，保留 Bearer 后面的空格。支持 JSON 配置的客户端可参考下例，字段以客户端要求为准。
+
+```json
+{
+  "mcpServers": {
+    "info-station": {
+      "type": "http",
+      "url": "https://info-station-gateway.onrender.com/mcp",
+      "headers": {
+        "Authorization": "Bearer YOUR-KEY"
+      }
+    }
+  }
+}
+```
+
+连接后应能看到 `submit`、`status`、`overview`、`list`、`read` 五个工具。试着对 AI 说：
+
+> 请用信息驿站阅读 https://b23.tv/3J33Pxk ，等任务完成，结合画面和可用字幕概括内容。再补看第 83 秒开始的 8 秒，告诉我画面有什么变化。
+
+### 方式二 · 直接调用 HTTP API
+
+以下示例适用于 PowerShell 7。先验证密钥，再提交视频并读取概览。密钥在本机提示时输入，别把它写进聊天或公开脚本。
+
+```powershell
+$base = 'https://info-station-gateway.onrender.com/v1'
+$key = Read-Host '输入驿站访问密钥' -AsSecureString
+function Invoke-StationRequest($action, $data) {
+    Invoke-RestMethod -Uri "$base/$action" -Method Post -Authentication Bearer -Token $key -ContentType 'application/json' -Body ($data | ConvertTo-Json -Compress) -TimeoutSec 120
+}
+Invoke-StationRequest whoami @{}
+$job = Invoke-StationRequest submit @{url='https://b23.tv/3J33Pxk'}
+$job.task
+for ($i = 0; $i -lt 40; $i++) {
+    $result = Invoke-StationRequest overview @{task=$job.task; wait=35}
+    $result.status
+    if ($null -ne $result.artifacts -or $result.status -eq 'dispatch_unknown') { break }
+}
+$result.text
+$result.pictures | Select-Object file, mime
+```
+
+- **连接慢**：免费实例休眠后首次请求可能超过 50 秒。建议超时设为 120 秒。已有任务号时继续查询原任务，避免重复提交。
+- **401**：检查密钥和 Bearer 格式。健康检查只表示服务在线，验证密钥用 `POST /v1/whoami`。
+- **多人使用**：每人独立密钥便于单独撤销。共用组密钥时可加 `X-Station-User` 标签区分任务，标签由用户自行填写，不提供身份验证。
+- **更多用法**：[文章配图、全片和局部阅读、按时间取图、下载原始文件](gateway/#http-api) · [管理员部署](gateway/#管理员部署) · [联调记录](gateway/RESULTS.md)
+
 ## 当前能力
 
 | 模块 | 当前状态 | 使用说明 |
@@ -11,11 +71,7 @@
 | 公共存储与清理 | 视频与文章共享临时产物管理，真实删除已验证 | [公共基础设施](core/) · [清理测试](.github/workflows/cleanup-check.yml) |
 | RSS | 暂缓，按实际需求扩展 | [预留模块](modules/rss/) |
 
-## 外部 Agent 接入（已上线）
-
-[远程 MCP、API 与管理员部署说明](gateway/) · [联调记录](gateway/RESULTS.md)
-
-## 快速使用
+## 仓库维护者使用 GitHub Actions
 
 | 需求 | 请求入口 | 正式工作流 |
 | --- | --- | --- |
