@@ -23,10 +23,26 @@ def restore():
     import urllib.request
     part=int(parse_qs(urlsplit(os.environ['VF_URL']).query).get('p',['1'])[0])
     req=urllib.request.Request('https://api.bilibili.com/x/web-interface/view?bvid='+meta['bvid'],headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'})
-    with urllib.request.urlopen(req,timeout=12) as response:
-        data=json.load(response)
-    selected=next((p for p in (data.get('data') or {}).get('pages',[]) if p.get('page')==part),None)
-    if not selected or not meta.get('cid') or str(meta['cid'])!=str(selected.get('cid')): return
+    try:
+        with urllib.request.urlopen(req,timeout=12) as response:
+            data=json.load(response).get('data') or {}
+    except OSError:
+        data={}
+    if not data.get('pages'):
+        subprocess.run(['python','-m','pip','install','playwright'],check=True)
+        subprocess.run(['python','-m','playwright','install','--with-deps','chromium'],check=True)
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            browser=pw.chromium.launch(headless=True,args=['--no-sandbox'])
+            page=browser.new_page(locale='zh-CN')
+            page.goto(os.environ['VF_URL'],wait_until='domcontentloaded',timeout=45000)
+            page.wait_for_timeout(3000)
+            data=page.evaluate('() => {let x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo) || null}') or {}
+            browser.close()
+    selected=next((p for p in data.get('pages',[]) if p.get('page')==part),None)
+    if not selected or not meta.get('cid') or str(meta['cid'])!=str(selected.get('cid')):
+        print('Reuse rejected: requested CID',selected.get('cid') if selected else None,'stored CID',meta.get('cid'))
+        return
     report=root/'subtitles/native-subtitles-report.json'
     if (root/'subtitles').exists():
         try:
