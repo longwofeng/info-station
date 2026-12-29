@@ -27,6 +27,14 @@ def restore():
         data=json.load(response)
     selected=next((p for p in (data.get('data') or {}).get('pages',[]) if p.get('page')==part),None)
     if not selected or not meta.get('cid') or str(meta['cid'])!=str(selected.get('cid')): return
+    report=root/'subtitles/native-subtitles-report.json'
+    if (root/'subtitles').exists():
+        try:
+            native=json.loads(report.read_text())
+            if str(native.get('cid'))!=str(meta['cid']): raise ValueError('subtitle CID mismatch')
+        except (OSError,ValueError):
+            import shutil
+            shutil.rmtree(root/'subtitles')
     subprocess.run(['ffprobe','-v','error',str(root/'video.mp4')],check=True)
     root.rename('output')
     with open(os.environ['GITHUB_ENV'],'a') as f:
@@ -37,4 +45,7 @@ def restore():
 
 
 if __name__=='__main__':
-    restore()
+    try:
+        restore()
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as exc:
+        print('Reuse unavailable; normal fetch:',type(exc).__name__)
