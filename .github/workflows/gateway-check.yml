@@ -1,0 +1,24 @@
+name: Gateway integration
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['gateway/live.py']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 48
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [article, video]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: STATION_KEYS="$(openssl rand -hex 32)" python3 -u gateway/live.py "${{ matrix.kind }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
