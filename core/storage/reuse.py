@@ -20,8 +20,13 @@ def restore():
     meta=json.loads((root/'video-metadata.json').read_text())
     if meta['bvid']!=re.search(r'BV[0-9A-Za-z]{10}',os.environ['VF_URL'])[0]:
         return
-    # Until current CID can be independently resolved, never reuse ambiguous media.
-    return
+    import urllib.request
+    part=int(parse_qs(urlsplit(os.environ['VF_URL']).query).get('p',['1'])[0])
+    req=urllib.request.Request('https://api.bilibili.com/x/web-interface/view?bvid='+meta['bvid'],headers={'User-Agent':'Mozilla/5.0','Referer':'https://www.bilibili.com/'})
+    with urllib.request.urlopen(req,timeout=12) as response:
+        data=json.load(response)
+    selected=next((p for p in (data.get('data') or {}).get('pages',[]) if p.get('page')==part),None)
+    if not selected or not meta.get('cid') or str(meta['cid'])!=str(selected.get('cid')): return
     subprocess.run(['ffprobe','-v','error',str(root/'video.mp4')],check=True)
     root.rename('output')
     with open(os.environ['GITHUB_ENV'],'a') as f:

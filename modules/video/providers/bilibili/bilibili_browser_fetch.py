@@ -12,7 +12,7 @@ def fetch(url, out):
     part=int(parse_qs(urlparse(url).query).get('p',['1'])[0])
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     report={'bvid':bvid,'video_complete':False,'metadata_complete':False,'audio_downloaded':False,'audio_complete':False}
-    urls=[];audio_urls=[]
+    urls=[];audio_urls=[]; observed=[]
     with sync_playwright() as p:
         browser=p.chromium.launch(headless=True,args=['--no-sandbox'])
         page=browser.new_page(locale='zh-CN')
@@ -20,6 +20,9 @@ def fetch(url, out):
             try:
                 if 'playurl' in urlparse(r.url).path and r.status==200:
                     data=r.json().get('data') or {}
+                    response_cid=parse_qs(urlparse(r.url).query).get('cid',[''])[0]
+                    observed.append((response_cid,data))
+                    return
                     for a in (data.get('dash') or {}).get('audio') or []:
                         u=a.get('baseUrl') or a.get('base_url')
                         if u: audio_urls.append(u)
@@ -39,6 +42,11 @@ def fetch(url, out):
                 if initial and playinfo: break
             except Exception: pass
             page.wait_for_timeout(800)
+        selected=next((x for x in (initial or {}).get('pages',[]) if x.get('page')==part),None)
+        if not selected or not selected.get('cid'): raise ValueError('PART_IDENTITY_UNVERIFIED')
+        matching=[data for observed_cid,data in observed if observed_cid==str(selected['cid'])]
+        if matching: playinfo=matching[-1]
+        elif str((initial or {}).get('cid'))!=str(selected['cid']): raise ValueError('MEDIA_CID_UNVERIFIED')
         if playinfo:
             for a in (playinfo.get('dash') or {}).get('audio') or []:
                 u=a.get('baseUrl') or a.get('base_url')
@@ -51,11 +59,10 @@ def fetch(url, out):
     selected=next((x for x in pages if x.get('page')==part),None)
     if not selected or not selected.get('cid'): raise ValueError('PART_IDENTITY_UNVERIFIED')
     cid=selected['cid']
-    if part!=1: raise ValueError('MULTIPART_MEDIA_IDENTITY_NOT_YET_VERIFIED')
     if initial and initial.get('title'):
         owner=initial.get('owner') or {};stat=initial.get('stat') or {}
         timestamp=initial.get('pubdate')
-        metadata={'bvid':bvid,'cid':cid,'page':part,'title':initial.get('title'),'description':initial.get('desc'),'published_unix':timestamp,'published_beijing':datetime.datetime.fromtimestamp(timestamp,datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(timestamp,(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':initial.get('duration'),'cover_url':initial.get('pic'),'views':stat.get('view'),'likes':stat.get('like'),'source':'browser_initial_state'}
+        metadata={'bvid':bvid,'cid':cid,'page':part,'title':initial.get('title'),'description':initial.get('desc'),'published_unix':timestamp,'published_beijing':datetime.datetime.fromtimestamp(timestamp,datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(timestamp,(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':selected.get('duration'),'cover_url':initial.get('pic'),'views':stat.get('view'),'likes':stat.get('like'),'source':'browser_initial_state'}
         (out/'video-metadata.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
         report['metadata_complete']=True
     report['video_url_obtained']=bool(urls)

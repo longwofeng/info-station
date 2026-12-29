@@ -102,12 +102,15 @@ def probe(url, output):
                 page.wait_for_timeout(700)
             if initial:
                 result["aid"]=initial.get("aid")
-                result["cid"]=initial.get("cid")
+                from urllib.parse import urlsplit, parse_qs
+                part=int(parse_qs(urlsplit(url).query).get("p",["1"])[0])
+                selected=next((x for x in initial.get("pages",[]) if x.get("page")==part),None)
+                result["cid"]=selected.get("cid") if selected else None
                 result["initial_subtitle"]=initial.get("subtitle")
             # Browser-context request: same origin/referrer as player, no credentials.
             if initial:
                 try:
-                    apiurl="https://api.bilibili.com/x/v2/subtitle/web/view?aid="+str(initial["aid"])+"&cid="+str(initial["cid"])+"&type=1"
+                    apiurl="https://api.bilibili.com/x/v2/subtitle/web/view?aid="+str(initial["aid"])+"&cid="+str(result["cid"])+"&type=1"
                     res=page.request.get(apiurl,headers={"Referer":"https://www.bilibili.com/video/"+bvid.group()},timeout=12000)
                     body=res.body()
                     result["manual_subtitle_probe"]={"status":res.status,"content_type":res.headers.get("content-type"),"bytes":len(body),"protobuf_strings":protobuf_strings(body)}
