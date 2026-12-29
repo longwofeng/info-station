@@ -63,6 +63,59 @@ class Gateway(unittest.TestCase):
             worker.join(2)
             self.assertFalse(worker.is_alive())
 
+    def test_archive_resource_ceilings(self):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            z.writestr('small.txt',b'ok')
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+            self.assertEqual(len(s.validate_archive(z)),1)
+        with patch.object(s,'MAX_ARCHIVE_FILES',0):
+            with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+                self.assertRaisesRegex(ValueError,'too many files',s.validate_archive,z)
+        with patch.object(s,'MAX_ARCHIVE_MEMBER_BYTES',1):
+            with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+                self.assertRaisesRegex(ValueError,'member exceeds',s.validate_archive,z)
+
+    def test_overview_has_aggregate_response_budget(self):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            z.writestr('article.md',b'x'*400000)
+            for i in range(10):
+                z.writestr('frames/%d.jpg'%i,b'j'*600000)
+        with patch.object(s,'gh',lambda *args,**kwargs:io.BytesIO(buf.getvalue())):
+            t=s.submit('a',self.a)['task']
+            result=s.execute('a','overview',dict(task=t))
+        self.assertLessEqual(sum(len(v.encode()) for v in result['text'].values()),s.MAX_OVERVIEW_TEXT_BYTES)
+        self.assertLessEqual(len(result['pictures']),s.MAX_OVERVIEW_IMAGES)
+        self.assertLessEqual(sum(len(__import__('base64').b64decode(x['data'])) for x in result['pictures']),
+                             s.MAX_OVERVIEW_IMAGE_BYTES)
+        self.assertIn('article.md',result['omitted'])
+
+    def test_catalog_and_raw_download_limits(self):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            z.writestr('one.txt',b'ok')
+        with zipfile.ZipFile(io.BytesIO(buf.getvalue())) as z:
+            with patch.object(s,'MAX_CATALOG_FILES',0):
+                self.assertRaisesRegex(ValueError,'too many files',s.catalog,z,{})
+            info=z.getinfo('one.txt')
+            info.file_size=s.MAX_RAW_BYTES+1
+            handler=object.__new__(s.Handler)
+            self.assertRaisesRegex(ValueError,'raw file exceeds',handler.raw,z,'one.txt')
+
+    def test_file_read_chunk_is_bounded_and_continuable(self):
+        buf=io.BytesIO()
+        with zipfile.ZipFile(buf,'w') as z:
+            z.writestr('large.txt',b'a'*(s.MAX_READ_BYTES+10))
+        with patch.object(s,'gh',lambda *args,**kwargs:io.BytesIO(buf.getvalue())):
+            tid=s.submit('a',self.a)['task']
+            first=s.execute('a','read',dict(task=tid,file='large.txt'))
+            self.assertEqual(len(__import__('base64').b64decode(first['data'])),s.MAX_READ_BYTES)
+            self.assertEqual(first['next'],s.MAX_READ_BYTES)
+            second=s.execute('a','read',dict(task=tid,file='large.txt',offset=first['next']))
+            self.assertEqual(len(__import__('base64').b64decode(second['data'])),10)
+            self.assertIsNone(second['next'])
+
     def test_validate(self):
         for changes in [dict(url='http://localhost'),dict(url=self.a['url']+'?token=secret'),dict(level='L3',fps=10,seconds=37),dict(reuse_run=1)]:
             self.assertRaises(ValueError,s.spec_for,dict(self.a,**changes))
