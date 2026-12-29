@@ -35,6 +35,20 @@ def identity(auth,member):
         return None
     return digest+':'+hashlib.sha256(member.encode()).hexdigest()
 
+# Resource ceilings protect the small shared gateway process. These are internal
+# limits; API/MCP routes and request schemas remain unchanged.
+MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+MAX_ARCHIVE_FILES = 10000
+MAX_ARCHIVE_MEMBER_BYTES = 1024 * 1024 * 1024
+MAX_ARCHIVE_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
+MAX_INDEX_BYTES = 4 * 1024 * 1024
+MAX_CATALOG_FILES = 5000
+MAX_READ_BYTES = 1024 * 1024
+MAX_RAW_BYTES = 512 * 1024 * 1024
+MAX_OVERVIEW_TEXT_BYTES = 256 * 1024
+MAX_OVERVIEW_IMAGES = 8
+MAX_OVERVIEW_IMAGE_BYTES = 4 * 1024 * 1024
+
 credentials=load_keys(os.environ)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
@@ -51,15 +65,21 @@ def gh(path, data=None, binary=False):
     with urlopen(req, timeout=60) as r:
         if not binary:
             return json.loads(r.read() or b'{}')
+        length = r.headers.get('Content-Length')
+        if length and int(length) > MAX_ARCHIVE_BYTES:
+            raise ValueError('artifact archive exceeds 512 MiB limit')
         f = tempfile.TemporaryFile()
-        for _ in range(1025):
+        total = 0
+        while True:
             chunk = r.read(1024*1024)
             if not chunk:
                 f.seek(0)
                 return f
+            total += len(chunk)
+            if total > MAX_ARCHIVE_BYTES:
+                f.close()
+                raise ValueError('artifact archive exceeds 512 MiB limit')
             f.write(chunk)
-        f.close()
-        raise ValueError('archive too large')
 
 def check(cond, msg='invalid arguments'):
     if not cond:
@@ -194,12 +214,29 @@ def submit(owner,a):
         db.commit()
     return dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
 
+def validate_archive(z):
+    infos=z.infolist()
+    check(len(infos)<=MAX_ARCHIVE_FILES,'artifact contains too many files')
+    total=0
+    for info in infos:
+        if info.is_dir():
+            continue
+        check(info.file_size<=MAX_ARCHIVE_MEMBER_BYTES,'artifact member exceeds size limit')
+        total+=info.file_size
+        check(total<=MAX_ARCHIVE_TOTAL_BYTES,'artifact expanded size exceeds limit')
+        if info.file_size>64*1024*1024 and info.compress_size:
+            check(info.file_size/info.compress_size<=1000,'artifact compression ratio exceeds limit')
+    return infos
+
 def catalog(z,a):
     files=[i for i in z.infolist() if not i.is_dir()]
+    check(len(files)<=MAX_CATALOG_FILES,'too many files; narrow the list with type or time filters')
     if 'start' in a or 'end' in a:
         lo,hi=a.get('start',0),a.get('end',86400)
         check(type(lo)==type(hi)==int and 0<=lo<hi)
         check('enhanced/index.json' in z.namelist(),'time filtering requires enhanced index')
+        index_info=z.getinfo('enhanced/index.json')
+        check(index_info.file_size<=MAX_INDEX_BYTES,'enhanced index exceeds size limit')
         names=set()
         for s in json.loads(z.read('enhanced/index.json'))['segments']:
             if s['start']<hi and s['end']>lo:
@@ -235,6 +272,7 @@ def execute(owner,op,a,raw=False):
     name=a.get('artifact','article-review' if 'images' in json.loads(row[2]) else 'review')
     check(name in state['artifacts'],'artifact unavailable')
     with gh('artifacts/%s/zip'%state['artifacts'][name],binary=True) as f, zipfile.ZipFile(f) as z:
+        validate_archive(z)
         if op=='list':
             return dict(files=catalog(z,a))
         if op=='read':
@@ -244,23 +282,34 @@ def execute(owner,op,a,raw=False):
                 return raw(z,path)
             offset=a.get('offset',0)
             check(type(offset)==int and offset>=0)
+            check(z.getinfo(path).file_size<=MAX_ARCHIVE_MEMBER_BYTES,'file exceeds size limit')
             with z.open(path) as stream:
                 stream.seek(offset)
-                data=stream.read(2**20)
+                data=stream.read(MAX_READ_BYTES)
             return dict(file=path,offset=offset,mime=mime(path),data=base64.b64encode(data).decode(),
                         next=offset+len(data) if offset+len(data)<z.getinfo(path).file_size else None)
         check(op=='overview')
         state.update(text={},pictures=[],omitted=[])
+        text_used=0
+        image_used=0
         for i in z.infolist():
             p=i.filename
             if p in ('article.md','article.json','video-metadata.json','enhanced/index.json') or p.endswith('.srt'):
-                with z.open(p) as stream:
-                    state['text'][p]=stream.read(32000).decode(errors='replace')
-                if i.file_size>32000:
+                budget=min(32000,MAX_OVERVIEW_TEXT_BYTES-text_used)
+                data=b''
+                if budget>0:
+                    with z.open(p) as stream:
+                        data=stream.read(budget)
+                    state['text'][p]=data.decode(errors='replace')
+                    text_used+=len(data)
+                if i.file_size>len(data):
                     state['omitted'].append(p)
             if p=='cover.jpg' or p.startswith('frames/') and p.endswith('.jpg'):
-                if i.file_size<=2**20:
-                    state['pictures'].append(dict(file=p,data=base64.b64encode(z.read(p)).decode(),mime='image/jpeg'))
+                if (len(state['pictures'])<MAX_OVERVIEW_IMAGES and i.file_size<=2**20
+                    and image_used+i.file_size<=MAX_OVERVIEW_IMAGE_BYTES):
+                    data=z.read(p)
+                    image_used+=len(data)
+                    state['pictures'].append(dict(file=p,data=base64.b64encode(data).decode(),mime='image/jpeg'))
                 else:
                     state['omitted'].append(p)
         return state
@@ -344,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def raw(self,z,path):
+        check(z.getinfo(path).file_size<=MAX_RAW_BYTES,'raw file exceeds 512 MiB download limit')
         self.send_response(200)
         self.send_header('Content-Type','application/octet-stream')
         self.send_header('Content-Disposition','attachment')
