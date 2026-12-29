@@ -22,13 +22,7 @@ def fetch(url, out):
                     data=r.json().get('data') or {}
                     response_cid=parse_qs(urlparse(r.url).query).get('cid',[''])[0]
                     observed.append((response_cid,data))
-                    return
-                    for a in (data.get('dash') or {}).get('audio') or []:
-                        u=a.get('baseUrl') or a.get('base_url')
-                        if u: audio_urls.append(u)
-                    for v in (data.get('dash') or {}).get('video') or []:
-                        u=v.get('baseUrl') or v.get('base_url')
-                        if u: urls.append(u)
+
             except Exception: pass
         page.on('response',response)
         response=page.goto(url,wait_until='domcontentloaded',timeout=45000)
@@ -46,7 +40,13 @@ def fetch(url, out):
         if not selected or not selected.get('cid'): raise ValueError('PART_IDENTITY_UNVERIFIED')
         matching=[data for observed_cid,data in observed if observed_cid==str(selected['cid'])]
         if matching: playinfo=matching[-1]
-        elif str((initial or {}).get('cid'))!=str(selected['cid']): raise ValueError('MEDIA_CID_UNVERIFIED')
+        elif str((initial or {}).get('cid'))!=str(selected['cid']):
+            endpoint='https://api.bilibili.com/x/player/playurl'
+            res=page.request.get(endpoint,params={'bvid':bvid,'cid':str(selected['cid']),'qn':'64','fnval':'4048','fourk':'0'},headers={'Referer':url,'User-Agent':'Mozilla/5.0'},timeout=15000)
+            payload=res.json()
+            playinfo=payload.get('data') or {}
+            if payload.get('code')!=0 or not (playinfo.get('dash') or {}).get('video'):
+                raise ValueError('PART_PLAYURL_FAILED: '+str(payload.get('code'))+' '+str(payload.get('message')))
         if playinfo:
             for a in (playinfo.get('dash') or {}).get('audio') or []:
                 u=a.get('baseUrl') or a.get('base_url')
