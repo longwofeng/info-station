@@ -12,6 +12,7 @@ def stamp(a):
     return datetime.fromisoformat(a['created_at'].replace('Z','+00:00'))
 def eligible(a):
     if test_id: return True
+    if a['name'] not in {'review','fetched-video','article-review'}: return False
     return str(a['workflow_run']['id']) != os.environ['GITHUB_RUN_ID'] and stamp(a) < now
 def remove(a):
     print('Deleting artifact', a['id'], a['size_in_bytes'], flush=True)
