@@ -11,6 +11,10 @@
 | 公共存储与清理 | 视频与文章共享临时产物管理，真实删除已验证 | [公共基础设施](core/) · [清理测试](.github/workflows/cleanup-check.yml) |
 | RSS | 暂缓，按实际需求扩展 | [预留模块](modules/rss/) |
 
+## 外部 Agent 接入（待部署）
+
+[远程 MCP、API 与管理员部署说明](gateway/) · [联调记录](gateway/RESULTS.md)
+
 ## 快速使用
 
 | 需求 | 请求入口 | 正式工作流 |
