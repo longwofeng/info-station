@@ -82,9 +82,19 @@ class Gateway(unittest.TestCase):
             z.writestr('article.md',b'x'*400000)
             for i in range(10):
                 z.writestr('frames/%d.jpg'%i,b'j'*600000)
-        with patch.object(s,'gh',lambda *args,**kwargs:io.BytesIO(buf.getvalue())):
-            t=s.submit('a',self.a)['task']
-            result=s.execute('a','overview',dict(task=t))
+        tid='overview-limit-test'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),123))
+        s.db.commit()
+        def fake(path,data=None,binary=False):
+            if path.startswith('runs/'):
+                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[dict(name='review',id=1,expired=False)])
+            if binary:
+                return io.BytesIO(buf.getvalue())
+            raise AssertionError(path)
+        with patch.object(s,'gh',fake):
+            result=s.execute('a','overview',dict(task=tid))
         self.assertLessEqual(sum(len(v.encode()) for v in result['text'].values()),s.MAX_OVERVIEW_TEXT_BYTES)
         self.assertLessEqual(len(result['pictures']),s.MAX_OVERVIEW_IMAGES)
         self.assertLessEqual(sum(len(__import__('base64').b64decode(x['data'])) for x in result['pictures']),
@@ -107,8 +117,18 @@ class Gateway(unittest.TestCase):
         buf=io.BytesIO()
         with zipfile.ZipFile(buf,'w') as z:
             z.writestr('large.txt',b'a'*(s.MAX_READ_BYTES+10))
-        with patch.object(s,'gh',lambda *args,**kwargs:io.BytesIO(buf.getvalue())):
-            tid=s.submit('a',self.a)['task']
+        tid='bounded-read-test'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),123))
+        s.db.commit()
+        def fake(path,data=None,binary=False):
+            if path.startswith('runs/'):
+                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[dict(name='review',id=1,expired=False)])
+            if binary:
+                return io.BytesIO(buf.getvalue())
+            raise AssertionError(path)
+        with patch.object(s,'gh',fake):
             first=s.execute('a','read',dict(task=tid,file='large.txt'))
             self.assertEqual(len(__import__('base64').b64decode(first['data'])),s.MAX_READ_BYTES)
             self.assertEqual(first['next'],s.MAX_READ_BYTES)
