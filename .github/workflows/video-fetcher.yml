@@ -217,10 +217,15 @@ jobs:
           if [[ "$CACHED_OCR" == true ]]; then cp saved-ocr.json output/enhanced/ocr.json; fi
           if [[ "$CACHED_SPEECH" == true ]]; then
             cp saved-asr.json output/enhanced/asr.json
-          elif [[ "$SPEECH" == true ]] && [[ -n "$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)" ]]; then
+          elif [[ "$SPEECH" == true ]]; then
+            audio=$(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 output/video.mp4)
+            if [[ -z "$audio" ]]; then
+              printf '%s\n' '{"source":"ffprobe","status":"NO_AUDIO","cues":[]}' > output/enhanced/asr.json
+            else
             python -m pip install sherpa-onnx numpy
             curl -fLsS --max-time 100 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17.tar.bz2 | tar xj
             python modules/video/reading/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
+            fi
           fi
       - name: Combine available tracks into timed segments
         if: always() && hashFiles('output/enhanced/index.json') != ''
@@ -258,9 +263,11 @@ jobs:
           COMBINED: ${{ steps.combine.outcome }}
           RESULT: ${{ steps.enhance.outcome }}
           OCR: ${{ steps.resolve.outputs.ocr || inputs.ocr }}
+          SPEECH: ${{ steps.resolve.outputs.speech || inputs.speech }}
         run: |
           test "$RESULT" = success
           test "$COMBINED" = success
           test -s output/enhanced/index.json
           compgen -G 'output/enhanced/segment-*.json'
           if [[ "$OCR" == true ]]; then test -s output/enhanced/ocr.json; fi
+          if [[ "$SPEECH" == true ]]; then test -s output/enhanced/asr.json; python -c 'import json; d=json.load(open("output/enhanced/asr.json")); assert isinstance(d["cues"], list) and (d["cues"] or d.get("status") in ("NO_AUDIO","NO_SPEECH"))'; fi
