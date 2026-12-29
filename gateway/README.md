@@ -2,6 +2,8 @@
 
 仅用于小范围受信任的客户端。提交的链接、工作流记录及产物按公开仓库规则处理，勿传私人链接、令牌或 Cookie。访问密钥只控制此服务，不能使 GitHub 产物私有。
 
+[直接接入现有服务](../README.md#直接使用信息驿站) · [留言申请访问密钥](https://github.com/longwofeng/info-station/issues/1)
+
 ## 管理员部署
 
 [用 Render Blueprint 创建服务](https://dashboard.render.com/blueprint/new?repo=https://github.com/longwofeng/info-station)。检查方案为 Free。仅在平台的 GH_TOKEN 保密字段填写限定 longwofeng/info-station 单仓库的 GitHub fine-grained token，Actions 读写，Metadata 只读。无需 Contents 写入。不要将令牌放入聊天、客户端或仓库。首次部署自动生成 STATION_KEYS，后续可用逗号分隔多个独立随机密钥，每人一个，至少 32 字符。移除相应项即可撤销。关闭自动部署，更新后手动部署。
