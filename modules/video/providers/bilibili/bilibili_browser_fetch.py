@@ -2,13 +2,14 @@
 """Bilibili browser-based DASH video/audio fetch plus metadata, single browser visit."""
 import argparse, datetime, json, os, re, time, urllib.request
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 from playwright.sync_api import sync_playwright
 
 def fetch(url, out):
     match=re.search(r'BV[0-9A-Za-z]{10}',url)
     if not match: raise ValueError('BVID_REQUIRED')
     bvid=match.group(0)
+    part=int(parse_qs(urlparse(url).query).get('p',['1'])[0])
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     report={'bvid':bvid,'video_complete':False,'metadata_complete':False,'audio_downloaded':False,'audio_complete':False}
     urls=[];audio_urls=[]
@@ -27,7 +28,7 @@ def fetch(url, out):
                         if u: urls.append(u)
             except Exception: pass
         page.on('response',response)
-        response=page.goto('https://www.bilibili.com/video/'+bvid,wait_until='domcontentloaded',timeout=45000)
+        response=page.goto(url,wait_until='domcontentloaded',timeout=45000)
         report['page_status']=response.status if response else None
         page.wait_for_timeout(3000)
         initial=None;playinfo=None
@@ -46,10 +47,15 @@ def fetch(url, out):
                 u=v.get('baseUrl') or v.get('base_url')
                 if u: urls.append(u)
         browser.close()
+    pages=(initial or {}).get('pages') or []
+    selected=next((x for x in pages if x.get('page')==part),None)
+    if not selected or not selected.get('cid'): raise ValueError('PART_IDENTITY_UNVERIFIED')
+    cid=selected['cid']
+    if part!=1: raise ValueError('MULTIPART_MEDIA_IDENTITY_NOT_YET_VERIFIED')
     if initial and initial.get('title'):
         owner=initial.get('owner') or {};stat=initial.get('stat') or {}
         timestamp=initial.get('pubdate')
-        metadata={'bvid':bvid,'title':initial.get('title'),'description':initial.get('desc'),'published_unix':timestamp,'published_beijing':datetime.datetime.fromtimestamp(timestamp,datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(timestamp,(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':initial.get('duration'),'cover_url':initial.get('pic'),'views':stat.get('view'),'likes':stat.get('like'),'source':'browser_initial_state'}
+        metadata={'bvid':bvid,'cid':cid,'page':part,'title':initial.get('title'),'description':initial.get('desc'),'published_unix':timestamp,'published_beijing':datetime.datetime.fromtimestamp(timestamp,datetime.timezone(datetime.timedelta(hours=8))).isoformat() if isinstance(timestamp,(int,float)) else None,'up_name':owner.get('name'),'up_mid':owner.get('mid'),'duration_seconds':initial.get('duration'),'cover_url':initial.get('pic'),'views':stat.get('view'),'likes':stat.get('like'),'source':'browser_initial_state'}
         (out/'video-metadata.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
         report['metadata_complete']=True
     report['video_url_obtained']=bool(urls)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Resolve Bilibili share text, b23.tv short URLs, and canonical BV URLs safely."""
 import argparse,json,re,urllib.request
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 SHORT_HOSTS={"b23.tv","bili22.cn","bili23.cn","bili33.cn","bili2233.cn"}
 VIDEO_HOSTS={"www.bilibili.com","m.bilibili.com","bilibili.com"}
 URL_RE=re.compile(r"(?:https?://)?(?:www\.|m\.)?(?:b23\.tv|bili(?:22|23|33|2233)\.cn|bilibili\.com)/[^\s，。！!）)<>]+",re.I)
@@ -40,7 +40,10 @@ def resolve(text,opener=None):
     bvid=BV_RE.search(parsed.path)
     if not bvid:raise ValueError("BVID_NOT_IN_REDIRECT")
     bv=bvid.group()
-    return {"original_url":original,"resolved_url":resolved,"bvid":bv,"canonical_url":"https://www.bilibili.com/video/"+bv}
+    parts=parse_qs(parsed.query,keep_blank_values=True).get("p",["1"])
+    if len(parts)!=1 or not re.fullmatch(r"[1-9][0-9]*",parts[0]): raise ValueError("INVALID_PART")
+    part=int(parts[0])
+    return {"original_url":original,"resolved_url":resolved,"bvid":bv,"canonical_url":"https://www.bilibili.com/video/"+bv+("?p="+str(part) if part!=1 else ""), "page":part}
 
 if __name__=="__main__":
     ap=argparse.ArgumentParser();ap.add_argument("share_text");args=ap.parse_args()

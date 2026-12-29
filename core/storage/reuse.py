@@ -3,6 +3,7 @@ import json
 import os
 import re
 import subprocess
+from urllib.parse import urlsplit, parse_qs
 from pathlib import Path
 
 
@@ -19,6 +20,8 @@ def restore():
     meta=json.loads((root/'video-metadata.json').read_text())
     if meta['bvid']!=re.search(r'BV[0-9A-Za-z]{10}',os.environ['VF_URL'])[0]:
         return
+    # Until current CID can be independently resolved, never reuse ambiguous media.
+    return
     subprocess.run(['ffprobe','-v','error',str(root/'video.mp4')],check=True)
     root.rename('output')
     with open(os.environ['GITHUB_ENV'],'a') as f:

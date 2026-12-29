@@ -89,7 +89,7 @@ def probe(url, output):
             result["responses"].append(entry)
         page.on("response",on_response)
         try:
-            nav=page.goto("https://www.bilibili.com/video/"+result["video_id"],wait_until="domcontentloaded",timeout=45000)
+            nav=page.goto(url,wait_until="domcontentloaded",timeout=45000)
             result["page_status"]=nav.status if nav else None
             page.wait_for_timeout(4000)
             initial=None
