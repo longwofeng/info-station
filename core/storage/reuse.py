@@ -41,7 +41,13 @@ def restore():
             page=browser.new_page(locale='zh-CN')
             page.goto(os.environ['VF_URL'],wait_until='domcontentloaded',timeout=45000)
             page.wait_for_timeout(3000)
-            data=page.evaluate('() => {let x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo) || null}') or {}
+            for attempt in range(10):
+                try:
+                    data=page.evaluate('() => {let x=window.__INITIAL_STATE__; return x && (x.videoData || x.videoInfo) || null}') or {}
+                    if data.get('pages'): break
+                except Exception:
+                    pass
+                page.wait_for_timeout(1000)
             browser.close()
     selected=next((p for p in data.get('pages',[]) if p.get('page')==part),None)
     if not selected or not meta.get('cid') or str(meta['cid'])!=str(selected.get('cid')):
