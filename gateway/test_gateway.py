@@ -40,6 +40,57 @@ class Gateway(unittest.TestCase):
         self.assertRaises(ValueError,s.execute,'b','status',dict(task=t))
         self.assertEqual(s.execute('a','status',dict(task=t))['run'],1)
 
+    def test_dispatch_unknown_is_not_automatically_retried(self):
+        now=time.time()-181
+        tid=s.ticket('a','v',str(int(now))+'a'*16)
+        spec=json.dumps(s.spec_for(self.a),sort_keys=True)
+        s.db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,'a',spec,now))
+        s.db.commit()
+        dispatches=[]
+        def missing(path,data=None,binary=False):
+            if path.startswith('workflows/') and path.endswith('/runs?branch=main&event=workflow_dispatch&per_page=100&page=1'):
+                return dict(workflow_runs=[])
+            if path.startswith('workflows/') and data:
+                dispatches.append(data)
+                return {}
+            raise AssertionError(path)
+        with patch.object(s,'gh',missing):
+            state=s.submit('a',self.a)
+            self.assertEqual(state['task'],tid)
+            self.assertEqual(state['status'],'dispatch_unknown')
+        self.assertEqual(dispatches,[])
+
+    def test_success_without_expected_artifact_is_not_readable_success(self):
+        tid='missing-artifact-test'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),456))
+        s.db.commit()
+        def missing(path,data=None,binary=False):
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[])
+            if path.startswith('runs/'):
+                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
+            raise AssertionError(path)
+        with patch.object(s,'gh',missing):
+            state=s.resolve(s.db.execute('select * from tasks where id=?',(tid,)).fetchone())
+        self.assertEqual(state['status'],'artifact_missing')
+        self.assertEqual(state['artifact_state'],'missing')
+        self.assertEqual(state['artifacts'],{})
+
+    def test_expired_artifact_is_reported_separately(self):
+        tid='expired-artifact-test'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',(tid,'a',json.dumps(self.a),time.time(),457))
+        s.db.commit()
+        def expired(path,data=None,binary=False):
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[dict(name='review',id=8,expired=True)])
+            if path.startswith('runs/'):
+                return dict(display_title=tid,head_branch='main',status='completed',conclusion='success')
+            raise AssertionError(path)
+        with patch.object(s,'gh',expired):
+            state=s.resolve(s.db.execute('select * from tasks where id=?',(tid,)).fetchone())
+        self.assertEqual(state['status'],'artifact_expired')
+        self.assertEqual(state['artifact_state'],'expired')
+
     def test_github_lookup_does_not_hold_database_lock(self):
         import threading
         tid='lock-test'
