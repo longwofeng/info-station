@@ -1,7 +1,7 @@
 import os,time,json,threading
 os.environ.update(STATION_KEYS='a'*32+','+'b'*32,STATION_ADMIN_KEYS='z'*32,GH_TOKEN='fixture')
 import server as s
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 from pathlib import Path
 out=Path('browser-evidence');out.mkdir(exist_ok=True)
 now=time.time()
@@ -21,7 +21,7 @@ with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
             page.goto('http://127.0.0.1:'+str(host.server_port)+'/admin')
             page.locator('#key').fill('z'*32)
             page.locator('#connect').click()
-            page.wait_for_function("document.querySelector('#requests').textContent==='1'")
+            expect(page.locator('#requests')).to_have_text('1')
             page.locator('#usageload').click()
             page.wait_for_selector('#usagerows tr')
             assert page.locator('#usagerows tr').count()==2
@@ -32,7 +32,7 @@ with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
             page.locator('#recordload').click()
             page.wait_for_selector('#recordrows button')
             page.locator('#recordrows button').first.click()
-            page.wait_for_function("document.querySelector('#recorddetail').textContent.includes('fixture') || document.querySelector('#recorddetail').textContent.includes('task_id')")
+            expect(page.locator('#recorddetail')).to_contain_text('task_id')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             assert not errors,errors
             page.screenshot(path=str(out/f'{width}.png'),full_page=True)
