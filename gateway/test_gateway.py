@@ -825,6 +825,33 @@ class Gateway(unittest.TestCase):
             with patch.object(s, 'admin_credentials', {}):
                 status, _ = get('z' * 40)
                 self.assertEqual(status, 401)
+            status, health = get('z' * 40, '/health')
+            self.assertEqual(status, 200)
+            self.assertEqual(health, {'ok': True})
+            req = http.Request(
+                'http://127.0.0.1:%d/v1/submit' % host.server_port,
+                data=json.dumps(self.a).encode(),
+                headers={'Authorization': 'Bearer ' + 'a' * 32,
+                         'Content-Type': 'application/json'},
+                method='POST')
+            with http.urlopen(req) as response:
+                self.assertEqual(response.status, 200)
+            admin_post = http.Request(
+                'http://127.0.0.1:%d/_admin/v1/summary' % host.server_port,
+                data=b'{}', headers={'Authorization': 'Bearer ' + 'z' * 40},
+                method='POST')
+            with self.assertRaises(http_error.HTTPError) as exc:
+                http.urlopen(admin_post)
+            self.assertEqual(exc.exception.code, 405)
+            with s.lock, s.db:
+                recorded = [json.loads(row[0]) for row in s.db.execute(
+                    'select payload from request_events order by id')]
+            admin = [x for x in recorded if x.get('operation') == 'admin_summary']
+            health_events = [x for x in recorded if x.get('operation') == 'health']
+            business = [x for x in recorded if x.get('operation') == 'submit']
+            self.assertTrue(admin and admin[-1]['category'] == 'management')
+            self.assertTrue(health_events and health_events[-1]['category'] == 'health')
+            self.assertTrue(business and business[-1]['category'] == 'business')
 
     def test_bounded_server_rejects_excess_connections(self):
         host=s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler,max_connections=1)
