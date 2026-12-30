@@ -44,7 +44,7 @@ def extract(video,out,requested):
     ],capture_output=True,text=True)
     if proc.returncode or not out.is_file() or out.stat().st_size<=0:
         raise ValueError('no decodable frame at or after requested time')
-    match=re.search(r'pts_time:([0-9]+(?:\\.[0-9]+)?)',proc.stderr)
+    match=re.search(r'pts_time:([0-9]+(?:\.[0-9]+)?)',proc.stderr)
     if not match:
         out.unlink(missing_ok=True)
         raise ValueError('FFmpeg did not report the selected frame timestamp')
