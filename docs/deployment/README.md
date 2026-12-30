@@ -2,7 +2,7 @@
 
 仅用于小范围受信任的客户端。提交的链接、工作流记录及产物按公开仓库规则处理，勿传私人链接、令牌或 Cookie。访问密钥只控制此服务，不能使 GitHub 产物私有。
 
-[用 Render Blueprint 创建服务](https://dashboard.render.com/blueprint/new?repo=https://github.com/longwofeng/info-station)。检查方案为 Free。仅在平台的 GH_TOKEN 保密字段填写限定 longwofeng/info-station 单仓库的 GitHub fine-grained token，Actions 读写，Metadata 只读。无需 Contents 写入。不要将令牌放入聊天、客户端或仓库。首次部署自动生成 STATION_KEYS，后续可用逗号分隔多个独立随机密钥，每人一个，至少 32 字符。移除相应项即可撤销。关闭自动部署，更新后手动部署。
+[用 Render Blueprint 创建服务](https://dashboard.render.com/blueprint/new?repo=https://github.com/longwofeng/info-station)。检查方案为 Free。当前仓库 `render.yaml` 声明 `autoDeployTrigger: checksPass`：若 Render 服务链接到提交分支且检查通过，可能自动部署；已有服务的实际链接分支及 Dashboard 覆盖设置必须在 Render 控制台只读核对，不能从仓库文件推断。若希望人工控制部署，应在 Render 服务设置中确认自动部署已关闭；本仓库不擅自修改该平台设置。仅在平台的 GH_TOKEN 保密字段填写限定 longwofeng/info-station 单仓库的 GitHub fine-grained token，Actions 读写，Metadata 只读。无需 Contents 写入。不要将令牌放入聊天、客户端或仓库。首次部署自动生成 STATION_KEYS，后续可用逗号分隔多个独立随机密钥，每人一个，至少 32 字符。移除相应项即可撤销。
 
 也可在 Python 3.12 上预设 GH_TOKEN、STATION_KEYS，运行 python gateway/server.py，默认监听 127.0.0.1:8080。网关默认最多同时处理 8 个连接，超出时返回 HTTP 503 和 Retry-After: 3；可用 STATION_MAX_CONNECTIONS 调整，范围 1–64。公网必须放在 HTTPS 反向代理之后，并在代理层继续限制请求速率及读取超时。单进程，可设置 STATION_DB 到持久目录的 SQLite 路径。GET /health 只检查进程。浏览器带 Origin 时需显式设置 STATION_ORIGIN 为唯一可信来源。优先使用服务端 Agent。
 
@@ -75,3 +75,12 @@ python gateway/ledger_backup.py restore <备份数据库.sqlite> <新恢复路�
 - POST /v1/whoami，JSON 请求体 {}，返回 mode（personal 或 shared）和 member，不返回密钥。401 表示鉴权或标签不合法。删除密钥并重新部署即可撤销，共享密钥撤销影响整组。只保存不会立即更新运行实例。
 
 [接口说明](../api/) · [Render 配置](../../render.yaml)
+
+
+## C06 部署核验边界（2026-12-30）
+
+仓库候选分支为 `default-test`，部署清单为 `render.yaml`。清单声明 Free Web Service、`autoDeployTrigger: checksPass`、构建命令和 `/health` 健康检查；这只能说明仓库所声明的 Blueprint 配置，不能证明现有 Render 服务实际链接的分支、当前部署 SHA、Dashboard 自动部署覆盖设置或运行时环境变量。
+
+当前公开健康路由只返回进程健康状态（`{"ok":true}`），不暴露应用版本、Git SHA 或配置快照。管理员接口需要独立的 `STATION_ADMIN_KEYS`，无密钥无法读取线上账本/密钥元数据；不得为核验而复用业务密钥或要求用户在聊天中提供生产凭据。若没有 Render Dashboard 只读访问权限或安全的、已配置的管理员只读凭据，必须将线上版本与环境变量核验标记为 **UNVERIFIED**，不能用 Actions 候选分支测试替代生产证明。
+
+C06 不部署、不修改 Render 服务设置/环境变量/Secrets、不迁移数据库、不创建付费资源。首次部署或部署候选分支前，维护者需在 Render Dashboard 核对链接分支、当前 Live deployment commit、自动部署状态、环境变量名称（只核对名称/是否配置，不复制值）及服务实例计划。
