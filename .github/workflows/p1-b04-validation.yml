@@ -1,0 +1,41 @@
+name: P1-B04 restart recovery validation
+run-name: P1-B04 signed task recovery and artifact expiry
+on:
+  push:
+    paths:
+      - '.github/workflows/p1-b04-validation.yml'
+      - 'gateway/server.py'
+      - 'gateway/test_gateway.py'
+      - 'docs/api/README.md'
+      - 'development/tasks/P1.md'
+      - 'development/reports/P1-B04.md'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  gateway-recovery-regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install gateway dependencies
+        run: python -m pip install -r gateway/requirements.txt
+      - name: Compile gateway
+        run: python -m py_compile gateway/server.py gateway/test_gateway.py
+      - name: Run complete gateway recovery regression
+        working-directory: gateway
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m unittest -v test_gateway 2>&1 | tee p1-b04-gateway.log
+      - name: Upload B04 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-b04-recovery-evidence
+          path: gateway/p1-b04-gateway.log
+          if-no-files-found: warn
+          retention-days: 3
