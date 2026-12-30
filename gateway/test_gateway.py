@@ -763,6 +763,8 @@ class Gateway(unittest.TestCase):
             self.assertIsNone(s.admin_identity(auth))
 
     def test_c02_admin_data_is_allowlisted_and_read_only(self):
+        with s.lock, s.db:
+            s.db.execute('delete from request_events')
         s.record(dict(ts=100.0, category='business', operation='submit',
                       key_id='safe-key', task_id='safe-task', response_bytes=123,
                       url='https://private.example/secret', request_body='private',

@@ -46,7 +46,7 @@ def load_admin_keys(env, business=None):
             raise RuntimeError('Administrator and business credentials must be separate')
         if digest in result:
             raise RuntimeError('Duplicate administrator credential')
-        result[digest] = internal_id(digest)
+        result[digest] = hashlib.sha256(digest.encode()).hexdigest()[:24]
     return result
 
 def admin_identity(auth):
