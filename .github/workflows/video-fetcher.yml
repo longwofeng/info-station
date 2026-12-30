@@ -294,7 +294,7 @@ jobs:
               'speech_track_reused': os.getenv('CACHED_SPEECH') == 'true',
               'frame_extraction_succeeded': frame_ok,
           }
-          (root / 'reuse-stats.json').write_text(json.dumps(stats, separators=(',', ':')) + '\\n')
+          (root / 'reuse-stats.json').write_text(json.dumps(stats, separators=(',', ':')) + '\n')
           PY
       - uses: actions/upload-artifact@v4
         if: always() && (env.is_bilibili == 'true' || steps.resolve.outputs.frame_only == 'true')
