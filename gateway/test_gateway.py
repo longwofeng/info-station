@@ -714,6 +714,32 @@ class Gateway(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'integers'):
             s.load_quotas({'STATION_QUOTA_' + s.internal_id(alice): '1.5'}, business)
 
+    def test_c03_admin_quota_snapshot_reports_used_limit_and_remaining(self):
+        personal = 'a' * 64
+        shared = 'b' * 64
+        now = time.time()
+        with s.lock, s.db:
+            s.db.execute('delete from tasks')
+            s.db.executemany('insert into tasks values(?,?,?,?,?)', [
+                ('quota-a1', personal, '{}', now - 10, 1),
+                ('quota-b1', shared + ':' + '1' * 64, '{}', now - 20, 2),
+                ('quota-b2', shared + ':' + '2' * 64, '{}', now - 30, 3),
+                ('quota-old', personal, '{}', now - 4000, 4),
+            ])
+        creds = {personal: False, shared: True}
+        limits = {s.internal_id(personal): 5, s.internal_id(shared): 3}
+        payload = s.Handler.admin_payload.__get__(object.__new__(s.Handler), s.Handler)
+        with patch.object(s, 'credentials', creds), patch.object(s, 'quota_limits', limits):
+            summary = payload('summary', {})
+            keys = payload('keys', {})
+        by_key = summary['tasks_by_key']
+        self.assertEqual(by_key[s.internal_id(personal)]['hourly_used'], 1)
+        self.assertEqual(by_key[s.internal_id(personal)]['hourly_remaining'], 4)
+        self.assertEqual(by_key[s.internal_id(shared)]['hourly_used'], 2)
+        self.assertEqual(by_key[s.internal_id(shared)]['hourly_remaining'], 1)
+        self.assertEqual(by_key[s.internal_id(shared)]['tasks'], 2)
+        self.assertEqual({x['key_id']: x['hourly_task_limit'] for x in keys['keys']}, limits)
+
     def test_c03_personal_keys_have_independent_rolling_hour_limits(self):
         key_a, key_b = 'a' * 64, 'b' * 64
         with patch.object(s, 'quota_limits', {s.internal_id(key_a): 2, s.internal_id(key_b): 1}):
