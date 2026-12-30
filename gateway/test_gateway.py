@@ -19,10 +19,15 @@ class Gateway(unittest.TestCase):
             if path.endswith('artifacts'):
                 return dict(artifacts=[dict(name=n,id=i,expired=False) for i,n in enumerate(['review','fetched-video'])])
             if path.startswith('runs/'):
-                return dict(display_title=self.inputs[int(path.split('/')[1])-1]['station_id'],head_branch='main',status='completed',conclusion='success')
+                dispatched=self.inputs[int(path.split('/')[1])-1]
+                return dict(display_title=dispatched['station_id'],head_branch=dispatched.get('ref','main'),status='completed',conclusion='success')
             buf=io.BytesIO()
             with zipfile.ZipFile(buf,'w') as z:
                 z.writestr('frames/4.jpg',b'image')
+                z.writestr('frames/frame.png',b'\\x89PNG\\r\\n\\x1a\\nframe')
+                z.writestr('frames/frame.json',json.dumps(dict(requested_time=1.234,actual_time=1.24,
+                    source_width=1920,source_height=1080,width=1920,height=1080,
+                    frame_file='frame.png',mime='image/png',lossy=False,extraction='ffmpeg-source-frame')))
                 z.writestr('enhanced/index.json',json.dumps(dict(segments=[dict(start=2,end=5,file='s.json',boards=['board.jpg'])])))
                 z.writestr('enhanced/board.jpg',b'board')
             return buf
@@ -227,6 +232,41 @@ class Gateway(unittest.TestCase):
         image_tool=next(x for x in listed['result']['tools'] if x['name']=='image')
         self.assertEqual(image_tool['inputSchema']['properties']['mode']['type'],'string')
 
+    def test_frame_extracts_from_existing_video_task_and_returns_source_resolution(self):
+        source=s.submit('a',self.a)['task']
+        result=s.rpc('a',dict(jsonrpc='2.0',id=9,method='tools/call',
+            params=dict(name='frame',arguments=dict(task=source,time=1.234))))
+        self.assertFalse(result['result'].get('isError'))
+        meta=json.loads(result['result']['content'][0]['text'])
+        self.assertEqual(meta['status'],'success')
+        self.assertEqual(meta['source_task'],source)
+        self.assertEqual(meta['source_run'],1)
+        self.assertEqual(meta['requested_time'],1.234)
+        self.assertEqual(meta['actual_time'],1.24)
+        self.assertEqual((meta['width'],meta['height']),(1920,1080))
+        image=next(x for x in result['result']['content'] if x['type']=='image')
+        self.assertEqual(image['mimeType'],'image/png')
+        child=self.inputs[1]
+        self.assertEqual(child['ref'],'default-test')
+        request=json.loads(child['inputs']['station_request'])
+        self.assertTrue(request['frame_only'])
+        self.assertEqual(request['reuse_run'],'1')
+        self.assertEqual(request['source_task'],source)
+        self.assertEqual(request['frame_at'],1.234)
+        self.assertEqual(self.binary_downloads,1)
+
+    def test_default_l1_does_not_dispatch_frame_extraction(self):
+        result=s.submit('a',dict(url=self.a['url'],level='L1'))
+        self.assertEqual(result['status'],'pending')
+        self.assertEqual(len(self.inputs),1)
+        self.assertNotIn('frame_only',json.loads(self.inputs[0]['inputs']['station_request']))
+
+    def test_frame_requires_owned_video_task_and_valid_time(self):
+        source=s.submit('a',self.a)['task']
+        self.assertRaises(ValueError,s.execute,'b','frame',dict(task=source,time=1))
+        self.assertRaises(ValueError,s.execute,'a','frame',dict(task=source,time=-1))
+        self.assertRaises(ValueError,s.execute,'a','frame',dict(task=source,time=True))
+
     def test_dispatch_unknown_is_not_automatically_retried(self):
         now=time.time()-181
         tid=s.ticket('a','v',str(int(now))+'a'*16)
@@ -399,7 +439,7 @@ class Gateway(unittest.TestCase):
         def rpc(method,**params):
             return json.loads(post('mcp',dict(jsonrpc='2.0',id=1,method=method,params=params)))['result']
         self.assertIn('tools',rpc('initialize')['capabilities'])
-        self.assertEqual(len(rpc('tools/list')['tools']),6)
+        self.assertEqual(len(rpc('tools/list')['tools']),7)
         self.assertEqual(rpc('tools/call',name='overview',arguments=dict(task=t))['content'][-1]['type'],'image')
         cfg={'STATION_KEYS':'a'*32+','+'b'*32,'A_Hua_DSH_KEYS':'c'*32,
              'STATION_GROUP_team':'d'*32,'OTHER_KEYS':'e'*32,'STATION_PERSON_one':'f'*32}
