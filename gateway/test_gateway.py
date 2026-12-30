@@ -144,6 +144,85 @@ class Gateway(unittest.TestCase):
         self.assertRaises(ValueError,s.execute,'b','status',dict(task=t))
         self.assertEqual(s.execute('a','status',dict(task=t))['run'],1)
 
+    def test_mcp_large_image_preview_tile_and_original(self):
+        from PIL import Image
+        source=Image.frombytes('RGB',(2400,1600),os.urandom(2400*1600*3))
+        png=io.BytesIO()
+        source.save(png,format='PNG',compress_level=0)
+        original=png.getvalue()
+        archive=io.BytesIO()
+        with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_STORED) as z:
+            z.writestr('frames/large.png',original)
+        archive_bytes=archive.getvalue()
+        task=s.submit('a',self.a)['task']
+        def upstream(path,data=None,binary=False):
+            if path.startswith('runs/'):
+                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[dict(name='review',id=801,expired=False)])
+            if binary:
+                return io.BytesIO(archive_bytes)
+            raise AssertionError(path)
+        with patch.object(s,'gh',upstream):
+            overview=s.execute('a','overview',dict(task=task))
+            self.assertIn('frames/large.png',overview['omitted'])
+            preview=s.rpc('a',dict(jsonrpc='2.0',id=1,method='tools/call',
+                params=dict(name='image',arguments=dict(task=task,file='frames/large.png',mode='preview'))))
+            self.assertFalse(preview['result'].get('isError'))
+            preview_meta=json.loads(preview['result']['content'][0]['text'])
+            preview_block=next(x for x in preview['result']['content'] if x['type']=='image')
+            preview_bytes=__import__('base64').b64decode(preview_block['data'])
+            with Image.open(io.BytesIO(preview_bytes)) as im:
+                self.assertEqual(im.size,(1600,1066))
+                self.assertEqual(im.format,'JPEG')
+            self.assertEqual(preview_meta['original_width'],2400)
+            self.assertEqual(preview_meta['original_height'],1600)
+
+            tile=s.rpc('a',dict(jsonrpc='2.0',id=2,method='tools/call',
+                params=dict(name='image',arguments=dict(task=task,file='frames/large.png',
+                                                        mode='tile',x=2300,y=1500,size=512))))
+            self.assertFalse(tile['result'].get('isError'))
+            tile_meta=json.loads(tile['result']['content'][0]['text'])
+            tile_block=next(x for x in tile['result']['content'] if x['type']=='image')
+            with Image.open(io.BytesIO(__import__('base64').b64decode(tile_block['data']))) as im:
+                self.assertEqual(im.size,(100,100))
+                self.assertEqual(im.format,'PNG')
+            self.assertFalse(tile_meta['lossy'])
+
+            original_result=s.rpc('a',dict(jsonrpc='2.0',id=3,method='tools/call',
+                params=dict(name='image',arguments=dict(task=task,file='frames/large.png',mode='original'))))
+            self.assertFalse(original_result['result'].get('isError'))
+            original_block=next(x for x in original_result['result']['content'] if x['type']=='image')
+            self.assertEqual(__import__('base64').b64decode(original_block['data']),original)
+            self.assertEqual(original_block['mimeType'],'image/png')
+
+    def test_mcp_image_limits_and_tool_schema(self):
+        from PIL import Image
+        image=Image.new('RGB',(256,256),(20,40,60))
+        buf=io.BytesIO()
+        image.save(buf,format='PNG')
+        archive=io.BytesIO()
+        with zipfile.ZipFile(archive,'w') as z:
+            z.writestr('frames/small.png',buf.getvalue())
+        raw=archive.getvalue()
+        task=s.submit('a',self.a)['task']
+        def upstream(path,data=None,binary=False):
+            if path.startswith('runs/'):
+                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
+            if path.endswith('/artifacts'):
+                return dict(artifacts=[dict(name='review',id=802,expired=False)])
+            if binary:
+                return io.BytesIO(raw)
+            raise AssertionError(path)
+        with patch.object(s,'gh',upstream),patch.object(s,'MAX_MCP_ORIGINAL_IMAGE_BYTES',1):
+            result=s.rpc('a',dict(jsonrpc='2.0',id=1,method='tools/call',
+                params=dict(name='image',arguments=dict(task=task,file='frames/small.png',mode='original'))))
+            self.assertTrue(result['result']['isError'])
+            self.assertIn('HTTP raw',result['result']['content'][0]['text'])
+        listed=s.rpc('a',dict(jsonrpc='2.0',id=2,method='tools/list',params={}))
+        image_tool=next(x for x in listed['result']['tools'] if x['name']=='image')
+        self.assertEqual(image_tool['inputSchema']['properties']['mode']['type'],'string')
+
     def test_dispatch_unknown_is_not_automatically_retried(self):
         now=time.time()-181
         tid=s.ticket('a','v',str(int(now))+'a'*16)
@@ -316,7 +395,7 @@ class Gateway(unittest.TestCase):
         def rpc(method,**params):
             return json.loads(post('mcp',dict(jsonrpc='2.0',id=1,method=method,params=params)))['result']
         self.assertIn('tools',rpc('initialize')['capabilities'])
-        self.assertEqual(len(rpc('tools/list')['tools']),5)
+        self.assertEqual(len(rpc('tools/list')['tools']),6)
         self.assertEqual(rpc('tools/call',name='overview',arguments=dict(task=t))['content'][-1]['type'],'image')
         cfg={'STATION_KEYS':'a'*32+','+'b'*32,'A_Hua_DSH_KEYS':'c'*32,
              'STATION_GROUP_team':'d'*32,'OTHER_KEYS':'e'*32,'STATION_PERSON_one':'f'*32}
