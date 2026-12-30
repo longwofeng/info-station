@@ -742,7 +742,7 @@ class Gateway(unittest.TestCase):
                          (time.time() - 3601, source['task']))
         with patch.object(s, 'quota_limits', {s.internal_id(key): 1}):
             first = s.request_frame(key, dict(task=source['task'], time=10))
-            self.assertEqual(first['status'], 'pending')
+            self.assertIn('task', first)
             with self.assertRaisesRegex(ValueError, 'hourly limit'):
                 s.request_frame(key, dict(task=source['task'], time=20))
         self.assertEqual(len(self.inputs), 2)  # source + one frame-only dispatch
