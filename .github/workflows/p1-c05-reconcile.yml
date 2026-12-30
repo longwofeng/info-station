@@ -1,0 +1,41 @@
+name: P1-C05 ledger and identity reconciliation
+run-name: P1-C05 identity / quota / Actions reconciliation
+on:
+  push:
+    branches: [default-test]
+    paths:
+      - 'development/tools/p1_c05_reconcile.py'
+      - '.github/workflows/p1-c05-reconcile.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  c05-reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: default-test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install gateway dependencies
+        run: python -m pip install -r gateway/requirements.txt
+      - name: Compile reconciliation client
+        run: python -m py_compile gateway/server.py development/tools/p1_c05_reconcile.py
+      - name: Reconcile real C05 workflow runs without re-dispatching media
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u development/tools/p1_c05_reconcile.py | tee p1-c05-reconcile.log
+      - name: Upload reconciliation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-c05-reconcile-evidence
+          path: |
+            p1-c05-reconcile-report.json
+            p1-c05-reconcile.log
+          if-no-files-found: warn
+          retention-days: 7
