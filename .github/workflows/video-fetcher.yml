@@ -122,7 +122,7 @@ jobs:
       - name: Install yt-dlp and FFmpeg
         uses: AnimMouse/setup-yt-dlp@v3
       - name: Restore prior video and native subtitles if available
-        if: steps.resolve.outputs.reuse != ''
+        if: steps.resolve.outputs.reuse != '' && steps.resolve.outputs.frame_only != 'true'
         continue-on-error: true
         env:
           REUSE: ${{ steps.resolve.outputs.reuse }}
