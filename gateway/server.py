@@ -512,8 +512,12 @@ def execute(owner,op,a,raw=False):
                               opened.width*opened.height<=MAX_MCP_IMAGE_PIXELS,
                               'image dimensions exceed MCP pixel limit')
                         opened.load()
-                        image=ImageOps.exif_transpose(opened).convert('RGB')
-            except Image.DecompressionBombError:
+                        image=ImageOps.exif_transpose(opened)
+                        if mode=='preview':
+                            image=image.convert('RGB')
+                        elif image.mode not in ('RGB','RGBA'):
+                            image=image.convert('RGBA' if 'transparency' in image.info else 'RGB')
+            except (Image.DecompressionBombError,Image.DecompressionBombWarning):
                 raise ValueError('image dimensions exceed MCP pixel limit')
             original_width,original_height=image.size
             output=io.BytesIO()
