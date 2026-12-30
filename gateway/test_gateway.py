@@ -1,4 +1,4 @@
-import os, unittest, io, zipfile, json, socket, time
+import os, unittest, io, zipfile, json, socket, time, sqlite3, secrets
 from unittest.mock import patch
 os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
@@ -12,15 +12,21 @@ class Gateway(unittest.TestCase):
             if binary:
                 self.binary_downloads+=1
             if data:
-                self.inputs.append(dict(data['inputs'],ref=data.get('ref','main')))
+                workflow_path='.github/workflows/'+path.split('/')[1]
+                self.inputs.append(dict(data['inputs'],ref=data.get('ref','main'),workflow_path=workflow_path))
                 return {}
             if path.startswith('workflows/'):
-                return dict(workflow_runs=[dict(id=i+1,display_title=x['station_id']) for i,x in enumerate(self.inputs)])
+                workflow_path='.github/workflows/'+path.split('/')[1]
+                branch=re.search(r'[?&]branch=([^&]+)',path)
+                runs=[dict(id=i+1,display_title=x['station_id'],head_branch=x['ref'],path=x['workflow_path'])
+                      for i,x in enumerate(self.inputs) if x['workflow_path']==workflow_path
+                      and (not branch or x['ref']==branch.group(1))]
+                return dict(workflow_runs=runs)
             if path.endswith('artifacts'):
                 return dict(artifacts=[dict(name=n,id=i,expired=False) for i,n in enumerate(['review','fetched-video'])])
             if path.startswith('runs/'):
                 dispatched=self.inputs[int(path.split('/')[1])-1]
-                return dict(display_title=dispatched['station_id'],head_branch=dispatched.get('ref','main'),status='completed',conclusion='success')
+                return dict(display_title=dispatched['station_id'],head_branch=dispatched.get('ref','main'),path=dispatched['workflow_path'],status='completed',conclusion='success')
             buf=io.BytesIO()
             with zipfile.ZipFile(buf,'w') as z:
                 z.writestr('frames/4.jpg',b'image')
@@ -40,6 +46,25 @@ class Gateway(unittest.TestCase):
                     pass
             s._artifact_cache.clear()
             s._artifact_cache_bytes = 0
+
+    def simulate_restart(self):
+        old_db=s.db
+        new_db=sqlite3.connect(':memory:',check_same_thread=False)
+        new_db.execute('create table tasks(id text primary key, owner text, spec text, created real, run integer)')
+        new_db.execute('create table request_events (id integer primary key, ts real, payload text)')
+        new_db.commit()
+        s.db=new_db
+        with s._artifact_cache_lock:
+            for path,size in s._artifact_cache.values():
+                try: os.unlink(path)
+                except FileNotFoundError: pass
+            s._artifact_cache.clear()
+            s._artifact_cache_bytes=0
+            s._artifact_download_locks.clear()
+        def restore():
+            new_db.close()
+            s.db=old_db
+        self.addCleanup(restore)
 
     # B01: verify per-owner reuse, concurrent miss coalescing, and bounded LRU eviction.
     def test_artifact_cache_reuses_zip_and_isolates_owners(self):
@@ -144,6 +169,96 @@ class Gateway(unittest.TestCase):
         s.db.execute('delete from tasks')
         self.assertRaises(ValueError,s.execute,'b','status',dict(task=t))
         self.assertEqual(s.execute('a','status',dict(task=t))['run'],1)
+
+    def test_signed_task_recovers_after_restart_without_redispatch_and_refetches_valid_artifact(self):
+        task=s.submit('a',self.a)['task']
+        first=s.execute('a','overview',dict(task=task))
+        self.assertEqual(first['status'],'success')
+        self.assertEqual(self.binary_downloads,1)
+        self.simulate_restart()
+        restored=s.execute('a','overview',dict(task=task))
+        self.assertEqual(restored['status'],'success')
+        self.assertEqual(restored['run'],1)
+        self.assertEqual(len(self.inputs),1,'restart recovery must not dispatch a second workflow')
+        self.assertEqual(self.binary_downloads,2,'lost process cache must re-fetch the still-valid immutable artifact')
+        row=s.db.execute('select spec,run from tasks where id=? and owner=?',(task,'a')).fetchone()
+        self.assertEqual(row[1],1)
+        self.assertEqual(json.loads(row[0])['dispatch_ref'],'main')
+        self.assertNotIn('_recovered',json.loads(row[0]))
+
+    def test_signed_frame_task_recovers_its_default_test_workflow_after_restart(self):
+        source=s.submit('a',self.a)['task']
+        frame=s.execute('a','frame',dict(task=source,time=4))['task']
+        self.assertEqual(len(self.inputs),2)
+        self.assertEqual(self.inputs[1]['ref'],'default-test')
+        self.simulate_restart()
+        state=s.execute('a','status',dict(task=frame))
+        self.assertEqual(state['status'],'success')
+        self.assertEqual(state['run'],2)
+        self.assertEqual(len(self.inputs),2,'frame recovery must not dispatch another frame')
+        row=s.db.execute('select spec,run from tasks where id=?',(frame,)).fetchone()
+        self.assertEqual(row[1],2)
+        self.assertEqual(json.loads(row[0])['dispatch_ref'],'default-test')
+
+    def test_restart_recovery_distinguishes_failure_missing_and_expired_artifacts(self):
+        cases=[
+            ('failure',[dict(name='fetched-video',id=91,expired=False)],'failure','missing'),
+            ('success',[],'artifact_missing','missing'),
+            ('success',[dict(name='review',id=92,expired=True)],'artifact_expired','expired'),
+        ]
+        for conclusion,artifacts,expected_status,expected_artifact in cases:
+            with self.subTest(conclusion=conclusion,artifacts=artifacts):
+                task=s.submit('a',dict(self.a,level='L2'))['task']
+                self.simulate_restart()
+                original=s.gh
+                def upstream(path,data=None,binary=False):
+                    if path.endswith('/artifacts'):
+                        return dict(artifacts=artifacts)
+                    if path.startswith('runs/'):
+                        dispatched=self.inputs[int(path.split('/')[1])-1]
+                        return dict(display_title=dispatched['station_id'],head_branch=dispatched['ref'],
+                                    path=dispatched['workflow_path'],status='completed',conclusion=conclusion)
+                    return original(path,data,binary)
+                with patch.object(s,'gh',upstream):
+                    state=s.execute('a','status',dict(task=task))
+                self.assertEqual(state['status'],expected_status)
+                self.assertEqual(state['artifact_state'],expected_artifact)
+                self.assertEqual(len(self.inputs),1)
+
+    def test_restart_recovery_rejects_wrong_owner_tampering_and_expired_ticket(self):
+        task=s.submit('a',self.a)['task']
+        self.simulate_restart()
+        self.assertRaisesRegex(ValueError,'unknown task',s.execute,'b','status',dict(task=task))
+        changed=task[:-1]+('0' if task[-1]!='0' else '1')
+        self.assertRaisesRegex(ValueError,'unknown task',s.execute,'a','status',dict(task=changed))
+        old_stamp=str(int(time.time())-6*86400)+secrets.token_hex(8)
+        expired=s.ticket('a','v',old_stamp)
+        self.assertRaisesRegex(ValueError,'expired task',s.execute,'a','status',dict(task=expired))
+        self.assertEqual(s.db.execute('select count(*) from tasks').fetchone()[0],0)
+
+    def test_restart_unknown_run_remains_dispatch_unknown_without_redispatch(self):
+        old_stamp=str(int(time.time())-240)+secrets.token_hex(8)
+        task=s.ticket('a','v',old_stamp)
+        self.simulate_restart()
+        original=s.gh
+        def no_run(path,data=None,binary=False):
+            if path.startswith('workflows/'):
+                return dict(workflow_runs=[])
+            return original(path,data,binary)
+        with patch.object(s,'gh',no_run):
+            state=s.execute('a','status',dict(task=task))
+        self.assertEqual(state['status'],'dispatch_unknown')
+        self.assertEqual(len(self.inputs),0,'unknown dispatch must never be recreated after restart')
+
+    def test_restart_upstream_lookup_failure_keeps_signed_task_recoverable(self):
+        task=s.submit('a',self.a)['task']
+        self.simulate_restart()
+        with patch.object(s,'gh',side_effect=TimeoutError):
+            self.assertRaises(TimeoutError,s.execute,'a','status',dict(task=task))
+        self.assertEqual(len(self.inputs),1)
+        state=s.execute('a','status',dict(task=task))
+        self.assertEqual(state['status'],'success')
+        self.assertEqual(len(self.inputs),1)
 
     def test_mcp_large_image_preview_tile_and_original(self):
         from PIL import Image
