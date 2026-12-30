@@ -31,7 +31,7 @@
 }
 ```
 
-连接后应能看到 `submit`、`status`、`overview`、`list`、`read`、`image`、`frame` 七个工具。`raw` 是 HTTP API 下载入口，不是 MCP 工具。试着对 AI 说：
+候选版本提供 `submit`、`status`、`overview`、`list`、`read`、`image`、`frame` 七个工具。现有 Render Live SHA 03f8991 的源码仅提供前五项；候选新增功能尚未部署（[C06](development/reports/P1-C06.md)）。`raw` 是 HTTP API 下载入口，不是 MCP 工具。试着对 AI 说：
 
 > 请用信息驿站阅读 https://b23.tv/3J33Pxk ，等任务完成，结合画面和可用字幕概括内容。再补看第 83 秒开始的 8 秒，告诉我画面有什么变化。
 

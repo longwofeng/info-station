@@ -84,3 +84,6 @@ python gateway/ledger_backup.py restore <备份数据库.sqlite> <新恢复路�
 当前公开健康路由只返回进程健康状态（`{"ok":true}`），不暴露应用版本、Git SHA 或配置快照。管理员接口需要独立的 `STATION_ADMIN_KEYS`，无密钥无法读取线上账本/密钥元数据；不得为核验而复用业务密钥或要求用户在聊天中提供生产凭据。若没有 Render Dashboard 只读访问权限或安全的、已配置的管理员只读凭据，必须将线上版本与环境变量核验标记为 **UNVERIFIED**，不能用 Actions 候选分支测试替代生产证明。
 
 C06 不部署、不修改 Render 服务设置/环境变量/Secrets、不迁移数据库、不创建付费资源。首次部署或部署候选分支前，维护者需在 Render Dashboard 核对链接分支、当前 Live deployment commit、自动部署状态、环境变量名称（只核对名称/是否配置，不复制值）及服务实例计划。
+
+
+2026-12-31 补核：维护者已确认 Render Live SHA 03f8991、main、Free、当前 checksPass，实际构建仅 py_compile；候选需要额外安装 Pillow。详见 [C06 回执](../../development/reports/P1-C06.md) 第八节。线上行为未测。
