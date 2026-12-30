@@ -716,16 +716,21 @@ class Gateway(unittest.TestCase):
 
     def test_c01_task_ticket_is_bound_to_authenticated_owner(self):
         stamp = str(int(time.time())) + '0123456789abcdef'
-        personal = s.identity(('Bearer ' + 'a' * 32).encode(), '')
-        other_personal = s.identity(('Bearer ' + 'b' * 32).encode(), '')
-        shared_alice = s.identity(('Bearer ' + 'd' * 32).encode(), 'alice')
-        shared_bob = s.identity(('Bearer ' + 'd' * 32).encode(), 'bob')
-        tickets = {
-            s.ticket(personal, 'v', stamp),
-            s.ticket(other_personal, 'v', stamp),
-            s.ticket(shared_alice, 'v', stamp),
-            s.ticket(shared_bob, 'v', stamp),
+        cfg = {
+            'STATION_KEYS': 'a' * 32 + ',' + 'b' * 32,
+            'STATION_GROUP_team': 'd' * 32,
         }
+        with patch.object(s, 'credentials', s.load_keys(cfg)):
+            personal = s.identity(('Bearer ' + 'a' * 32).encode(), '')
+            other_personal = s.identity(('Bearer ' + 'b' * 32).encode(), '')
+            shared_alice = s.identity(('Bearer ' + 'd' * 32).encode(), 'alice')
+            shared_bob = s.identity(('Bearer ' + 'd' * 32).encode(), 'bob')
+            tickets = {
+                s.ticket(personal, 'v', stamp),
+                s.ticket(other_personal, 'v', stamp),
+                s.ticket(shared_alice, 'v', stamp),
+                s.ticket(shared_bob, 'v', stamp),
+            }
         self.assertEqual(len(tickets), 4)
 
     def test_c01_credential_revocation_is_applied_when_key_map_reloads(self):
