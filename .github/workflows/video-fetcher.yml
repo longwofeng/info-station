@@ -260,19 +260,19 @@ jobs:
           FRAME_AT: ${{ steps.resolve.outputs.frame_at }}
         run: |
           mkdir -p output/frames
-          python modules/video/reading/extract_frame.py output/video.mp4 output/frames/frame.jpg "$FRAME_AT"
+          python modules/video/reading/extract_frame.py output/video.mp4 output/frames/frame.png "$FRAME_AT"
       - name: Combine available tracks into timed segments
         if: always() && hashFiles('output/enhanced/index.json') != ''
         continue-on-error: true
         id: combine
         run: python modules/video/reading/timeline.py
       - uses: actions/upload-artifact@v4
-        if: env.is_bilibili == 'true' || steps.resolve.outputs.frame_only == 'true'
+        if: always() && (env.is_bilibili == 'true' || steps.resolve.outputs.frame_only == 'true')
         with:
           name: review
           path: |
             output/video-metadata.json
-            output/frame.json
+            output/frames/frame.json
             output/cover.jpg
             output/frames/*.jpg
             output/enhanced/board-*.jpg
@@ -296,13 +296,13 @@ jobs:
       - name: Verify single-frame artifact
         if: steps.resolve.outputs.frame_only == 'true'
         run: |
-          test -s output/frame.json
-          test -s output/frames/frame.jpg
+          test -s output/frames/frame.json
+          test -s output/frames/frame.png
           python - <<'PY'
           import json
           from pathlib import Path
           d=json.loads(Path('output/frame.json').read_text())
-          assert d['frame_file']=='frame.jpg'
+          assert d['frame_file']=='frame.png'
           assert d['width']>0 and d['height']>0
           assert d['actual_time']>=d['requested_time']-0.000001
           PY
