@@ -806,10 +806,12 @@ class Gateway(unittest.TestCase):
         cfg = {'STATION_KEYS': 'a' * 32, 'STATION_GROUP_team': 'b' * 32}
         with patch.object(s, 'credentials', s.load_keys(cfg)), patch.object(
                 s, 'admin_credentials', s.load_admin_keys({'STATION_ADMIN_KEYS': 'z' * 40}, s.load_keys(cfg))):
-            for key, member in [(None, None), ('x' * 40, None), ('a' * 32, None),
-                                ('b' * 32, 'alice'), ('b' * 32, 'forged-admin')]:
+            for key, member, expected in [
+                    (None, None, 401), ('x' * 40, None, 401),
+                    ('a' * 32, None, 403), ('b' * 32, 'alice', 403),
+                    ('b' * 32, 'forged-admin', 403)]:
                 status, _ = get(key, member=member)
-                self.assertIn(status, (401, 403))
+                self.assertEqual(status, expected)
             status, summary = get('z' * 40)
             self.assertEqual(status, 200)
             self.assertEqual(summary['schema'], 1)

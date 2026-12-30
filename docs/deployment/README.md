@@ -16,7 +16,7 @@
 - `GET /_admin/v1/keys`：仅列出内部密钥 ID 与 personal/shared 类型，不返回密钥或环境变量名称。
 - `GET /_admin/v1/events?limit=50`：最近请求事件，limit 为 1–200；只返回允许字段，不返回 URL、请求正文、Authorization、Cookie 或成员自报标签。
 
-使用 `Authorization: Bearer <管理员密钥>`。管理路由只接受 GET；POST 返回 405。无凭据返回 401，业务密钥/伪造成员标签不能进入管理接口，错误凭据返回 403。健康检查仍是独立的 `GET /health`，不需要管理员密钥。所有管理响应使用 `Cache-Control: no-store`。接口只读，不会派发工作流、生成高清帧、修改密钥或删除数据。SQLite 未配置 `STATION_DB` 时，摘要明确标记 `process_memory`，不能把当前进程内记录误认为长期账本。
+使用 `Authorization: Bearer <管理员密钥>`。管理路由只接受 GET；POST 返回 405。无凭据或错误凭据返回 401；有效业务密钥（无论个人、共享或伪造成员标签）返回 403。健康检查仍是独立的 `GET /health`，不需要管理员密钥。所有管理响应使用 `Cache-Control: no-store`。接口只读，不会派发工作流、生成高清帧、修改密钥或删除数据。SQLite 未配置 `STATION_DB` 时，摘要明确标记 `process_memory`，不能把当前进程内记录误认为长期账本。
 
 ## 个人与多人接入
 
