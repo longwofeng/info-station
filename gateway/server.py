@@ -1,6 +1,6 @@
 """Info Station. Single process behind an HTTPS proxy."""
 import codecs, contextvars
-import atexit, shutil
+import atexit, shutil, uuid
 from collections import OrderedDict
 from contextlib import contextmanager
 import base64, hashlib, hmac, io, json, mimetypes, os, re, secrets, sqlite3, tempfile, threading, time, zipfile
@@ -115,14 +115,35 @@ admin_credentials=load_admin_keys(os.environ,credentials)
 quota_limits=load_quotas(os.environ,credentials)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
-lock = threading.Lock()
-db = sqlite3.connect(os.getenv('STATION_DB', ':memory:'), check_same_thread=False)
+lock = threading.RLock()
+DB_PATH = os.getenv('STATION_DB', ':memory:')
+STORAGE_MODE = 'sqlite_file_configured_unverified' if DB_PATH != ':memory:' else 'process_memory'
+db = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
+db.execute('pragma busy_timeout=30000')
+db.execute('pragma foreign_keys=on')
+if DB_PATH != ':memory:':
+    db.execute('pragma journal_mode=WAL')
+    db.execute('pragma synchronous=FULL')
 db.execute('create table if not exists tasks(id text primary key, owner text, spec text, created real, run integer)')
 url_pattern = r'https://(?:(?:www\.|m\.)?bilibili\.com/video/BV[a-zA-Z0-9]{10}/?(?:\?p=[1-9]\d{0,3})?|b23\.tv/[\w-]+|mp\.weixin\.qq\.com/s/[\w-]+)'
 
-# Request-local fields are populated only from validated operations and tasks.
+# Append-only request ledger. Existing request_events rows are migrated in place.
 _usage = contextvars.ContextVar('usage', default=None)
 db.execute('create table if not exists request_events (id integer primary key, ts real, payload text)')
+columns={row[1] for row in db.execute('pragma table_info(request_events)')}
+if 'event_id' not in columns:
+    db.execute('alter table request_events add column event_id text')
+db.execute('create unique index if not exists request_events_event_id on request_events(event_id) where event_id is not null')
+db.execute('create table if not exists ledger_meta (key text primary key, value text not null)')
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('schema_version','2'))
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('ledger_id',uuid.uuid4().hex))
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('coverage_start',str(time.time())))
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('coverage_reason','first_observed_start_or_empty_database'))
+db.commit()
+_ledger_write_failures=0
+LEDGER_RETENTION_DAYS=int(os.getenv('STATION_LEDGER_RETENTION_DAYS','90'))
+if not 1 <= LEDGER_RETENTION_DAYS <= 3650:
+    raise RuntimeError('STATION_LEDGER_RETENTION_DAYS must be 1-3650')
 
 # ZIP artifacts are immutable by GitHub artifact ID. Cache them only after the
 # caller has authenticated and resolve() has confirmed the artifact is valid.
@@ -178,16 +199,20 @@ def internal_id(value):
     return hashlib.sha256(value.encode()).hexdigest()[:24]
 
 def record(event):
-    # Bounded recent history. Long-term retention is separate from the request path.
+    # Each request gets one immutable event identity. Retried writes are idempotent.
+    global _ledger_write_failures
+    event.setdefault('event_id', uuid.uuid4().hex)
     payload = json.dumps(event, separators=(',', ':'))
     try:
         with lock, db:
-            seq = db.execute('insert into request_events(ts,payload) values(?,?)',
-                             (event['ts'], payload)).lastrowid
-            if seq % 128 == 0:
-                db.execute('delete from request_events where id<=?', (seq-10000,))
+            db.execute('insert or ignore into request_events(event_id,ts,payload) values(?,?,?)',
+                       (event['event_id'], event['ts'], payload))
+            db.execute('delete from request_events where ts<?',
+                       (time.time()-LEDGER_RETENTION_DAYS*86400,))
+            db.commit()
     except sqlite3.Error:
-        print('Station: usage storage unavailable', flush=True)
+        _ledger_write_failures += 1
+        print('Station: usage storage unavailable; ledger coverage has a write gap', flush=True)
     print('station_usage ' + payload, flush=True)
 
 def observed(state, kind=None):
@@ -937,6 +962,7 @@ class Handler(BaseHTTPRequestHandler):
         with lock, db:
             event_count, oldest, newest = db.execute(
                 'select count(*), min(ts), max(ts) from request_events').fetchone()
+            meta=dict(db.execute('select key,value from ledger_meta').fetchall())
             task_rows = db.execute(
                 'select owner, created from tasks order by created desc').fetchall()
             events = []
@@ -956,7 +982,7 @@ class Handler(BaseHTTPRequestHandler):
                     'video_reuse_requested','source_run','video_reuse_count',
                     'ocr_track_reuse_count','speech_track_reuse_count',
                     'text_track_reuse_count','frame_extraction_count',
-                    'artifact_cache_entries','artifact_cache_bytes',
+                    'artifact_cache_entries','artifact_cache_bytes','event_id',\n                    'artifact_cache_hits','artifact_cache_misses','artifact_cache_coalesced_hits',\n                    'artifact_zip_downloads','artifact_zip_download_bytes','frame_dispatches',
                 }
                 for row_id, ts, payload in rows:
                     source = json.loads(payload)
@@ -997,7 +1023,7 @@ class Handler(BaseHTTPRequestHandler):
                 schema=1, generated_at=time.time(),
                 coverage=dict(event_count=event_count, oldest_event=oldest,
                               newest_event=newest,
-                              storage='persistent' if os.getenv('STATION_DB') else 'process_memory'),
+                              storage=STORAGE_MODE, ledger_id=meta.get('ledger_id'), schema_version=int(meta.get('schema_version','1')), coverage_start=float(meta.get('coverage_start',oldest or now)), coverage_reason=meta.get('coverage_reason','unknown'), retention_days=LEDGER_RETENTION_DAYS, write_failures_since_start=_ledger_write_failures, continuity_across_restart=(STORAGE_MODE=='sqlite_file_configured_unverified')),
                 task_count=len(task_rows), tasks_by_key=task_counts,
                 configured_key_count=len(keys),
             )
