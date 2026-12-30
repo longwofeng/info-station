@@ -1344,3 +1344,47 @@ class Gateway(unittest.TestCase):
         self.assertNotIn('sessionStorage',admin_panel.HTML)
         self.assertIn('/_admin/v1/summary',admin_panel.HTML)
         self.assertIn('/_admin/v1/statistics',admin_panel.HTML)
+
+    def test_d03_records_redaction_and_observed_state(self):
+        import admin_panel
+        now=time.time()
+        db=sqlite3.connect(':memory:')
+        db.execute('create table tasks(id text,owner text,spec text,created real,run integer)')
+        db.execute('create table request_events(id integer primary key,ts real,payload text)')
+        db.execute('insert into tasks values(?,?,?,?,?)',('secret-ticket','secret-owner',json.dumps(dict(url='private-url',level='L3',start=5,seconds=10)),now-20,123))
+        ident=s.internal_id('secret-ticket')
+        for status,artifact in [('success','available'),('artifact_expired','expired')]:
+            db.execute('insert into request_events(ts,payload) values(?,?)',(now-10,json.dumps(dict(category='poll',task_id=ident,task_status=status,artifact_state=artifact,workflow_conclusion='success',elapsed_ms=10,private='private-url'))))
+        out=admin_panel.records(db,{'task_id':[ident]},s.internal_id,now)
+        row=out['records'][0]
+        self.assertEqual((row['status'],row['artifact_state'],row['workflow_conclusion']),('artifact_expired','expired','success'))
+        self.assertEqual(row['request_elapsed_ms'],20)
+        self.assertEqual(len(row['events']),2)
+        for secret in ('secret-ticket','secret-owner','private-url'):
+            self.assertNotIn(secret,json.dumps(out))
+        self.assertFalse(out['live_status_checked'])
+        self.assertEqual(admin_panel.records(db,{'kind':['article']},s.internal_id,now)['records'],[])
+        db.close()
+
+    def test_d03_records_http_authorization(self):
+        from http.client import HTTPConnection
+        import threading
+        admin='z'*32
+        with patch.object(s,'admin_credentials',s.load_admin_keys({'STATION_ADMIN_KEYS':admin},s.credentials)):
+            with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
+                threading.Thread(target=host.serve_forever,daemon=True).start()
+                def call(path,key=None):
+                    conn=HTTPConnection(*host.server_address,timeout=4)
+                    conn.request('GET',path,headers={'Authorization':'Bearer '+key} if key else {})
+                    r=conn.getresponse()
+                    result=(r.status,r.read())
+                    conn.close()
+                    return result
+                try:
+                    self.assertEqual(call('/_admin/v1/records')[0],401)
+                    self.assertEqual(call('/_admin/v1/records','a'*32)[0],403)
+                    self.assertEqual(call('/_admin/v1/records',admin)[0],200)
+                    self.assertEqual(call('/_admin/v1/records?limit=101',admin)[0],400)
+                    self.assertEqual(len(self.inputs),0)
+                finally:
+                    host.shutdown()

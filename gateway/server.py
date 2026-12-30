@@ -222,6 +222,9 @@ def record(event):
 def observed(state, kind=None):
     fields = dict(task_id=internal_id(state['task']), run=state.get('run'),
                   task_status=state['status'])
+    for field in ('artifact_state','workflow_conclusion'):
+        if field in state:
+            fields[field]=state[field]
     if kind:
         fields['submission'] = kind
     mark(**fields)
@@ -962,6 +965,9 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
 
     def admin_payload(self, route, query):
+        if route == 'records':
+            with lock, db:
+                return admin_panel.records(db, query, internal_id, time.time())
         # Management responses are deliberately allowlisted and read-only.
         with lock, db:
             event_count, oldest, newest = db.execute(
@@ -1061,14 +1067,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_body(body)
         if path.path.startswith('/_admin/'):
             route = path.path.removeprefix('/_admin/v1/')
-            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics') else 'unknown'), category='admin_denied')
+            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records') else 'unknown'), category='admin_denied')
             if len(self.headers.get_all('Authorization', [])) != 1:
                 return self.reply(401)
             auth = self.headers.get('Authorization', '').encode()
             admin_id = admin_identity(auth)
             if not admin_id or self.headers.get('X-Station-User') is not None:
                 return self.reply(403 if admin_id is None and identity(auth, '') else 401)
-            if route not in ('summary', 'events', 'keys', 'statistics'):
+            if route not in ('summary', 'events', 'keys', 'statistics', 'records'):
                 return self.reply(404)
             try:
                 result = self.admin_payload(route, parse_qs(path.query))
