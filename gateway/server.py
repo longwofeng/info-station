@@ -3,7 +3,7 @@ import codecs, contextvars
 import atexit, shutil
 from collections import OrderedDict
 from contextlib import contextmanager
-import base64, hashlib, hmac, json, mimetypes, os, re, secrets, sqlite3, tempfile, threading, time, zipfile
+import base64, hashlib, hmac, io, json, mimetypes, os, re, secrets, sqlite3, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -55,6 +55,11 @@ MAX_CACHE_ENTRIES = 8
 MAX_OVERVIEW_TEXT_BYTES = 256 * 1024
 MAX_OVERVIEW_IMAGES = 8
 MAX_OVERVIEW_IMAGE_BYTES = 4 * 1024 * 1024
+MAX_MCP_IMAGE_SOURCE_BYTES = 32 * 1024 * 1024
+MAX_MCP_ORIGINAL_IMAGE_BYTES = 16 * 1024 * 1024
+MAX_MCP_IMAGE_PIXELS = 60_000_000
+MAX_MCP_IMAGE_DIMENSION = 2400
+MAX_MCP_TILE_SIZE = 2048
 
 credentials=load_keys(os.environ)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
@@ -476,6 +481,68 @@ def execute(owner,op,a,raw=False):
                 data=stream.read(MAX_READ_BYTES)
             return dict(file=path,offset=offset,mime=mime(path),data=base64.b64encode(data).decode(),
                         next=offset+len(data) if offset+len(data)<z.getinfo(path).file_size else None)
+        if op=='image':
+            path=a.get('file')
+            check(isinstance(path,str) and path in z.namelist(),'unknown image file')
+            info=z.getinfo(path)
+            kind=mime(path)
+            check(kind in ('image/jpeg','image/png','image/webp','image/gif','image/bmp'),'unsupported image type')
+            check(0<info.file_size<=MAX_MCP_IMAGE_SOURCE_BYTES,'image source exceeds 32 MiB MCP limit')
+            mode=a.get('mode','preview')
+            check(mode in ('preview','tile','original'),'image mode must be preview, tile or original')
+            source=z.read(path)
+            if mode=='original':
+                check(len(source)<=MAX_MCP_ORIGINAL_IMAGE_BYTES,
+                      'original exceeds 16 MiB MCP limit; use HTTP raw download for the original')
+                from PIL import Image
+                with Image.open(io.BytesIO(source)) as im:
+                    check(im.format is not None and im.width*im.height<=MAX_MCP_IMAGE_PIXELS,
+                          'image dimensions exceed MCP limit')
+                    im.verify()
+                return dict(file=path,mode='original',original_bytes=len(source),
+                            width=im.width,height=im.height,pictures=[
+                                dict(file=path,data=base64.b64encode(source).decode(),mime=kind)])
+            from PIL import Image, ImageOps
+            import warnings
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('error',Image.DecompressionBombWarning)
+                    with Image.open(io.BytesIO(source)) as opened:
+                        check(opened.width>0 and opened.height>0 and
+                              opened.width*opened.height<=MAX_MCP_IMAGE_PIXELS,
+                              'image dimensions exceed MCP pixel limit')
+                        opened.load()
+                        image=ImageOps.exif_transpose(opened).convert('RGB')
+            except Image.DecompressionBombError:
+                raise ValueError('image dimensions exceed MCP pixel limit')
+            original_width,original_height=image.size
+            output=io.BytesIO()
+            if mode=='preview':
+                limit=a.get('max_dimension',1600)
+                check(type(limit) is int and 256<=limit<=MAX_MCP_IMAGE_DIMENSION,
+                      'max_dimension must be 256-2400')
+                image.thumbnail((limit,limit),Image.Resampling.LANCZOS)
+                image.save(output,format='JPEG',quality=84,optimize=True)
+                mime_type='image/jpeg'
+                result=dict(file=path,mode='preview',original_width=original_width,
+                            original_height=original_height,preview_width=image.width,
+                            preview_height=image.height,lossy=True)
+            else:
+                x,y,size=a.get('x',0),a.get('y',0),a.get('size',1024)
+                check(type(x) is int and type(y) is int and type(size) is int and
+                      0<=x<original_width and 0<=y<original_height and 128<=size<=MAX_MCP_TILE_SIZE,
+                      'tile coordinates or size out of range')
+                right,bottom=min(original_width,x+size),min(original_height,y+size)
+                tile=image.crop((x,y,right,bottom))
+                tile.save(output,format='PNG',optimize=True)
+                mime_type='image/png'
+                result=dict(file=path,mode='tile',original_width=original_width,
+                            original_height=original_height,x=x,y=y,
+                            width=tile.width,height=tile.height,lossy=False)
+            data=output.getvalue()
+            check(0<len(data)<=MAX_MCP_ORIGINAL_IMAGE_BYTES,'generated MCP image exceeds 16 MiB limit')
+            result['pictures']=[dict(file=path,data=base64.b64encode(data).decode(),mime=mime_type)]
+            return result
         check(op=='overview')
         mark(category='business')
         state.update(text={},pictures=[],omitted=[])
@@ -517,6 +584,9 @@ tools={
          {**asset,**props(type='string',start='integer',end='integer')},['task']),
  'read':('Read a file, offset in bytes. Follow next until null. Use REST raw for large originals.',
          {**asset,**props(file='string',offset='integer')},['task','file'])
+ ,
+ 'image':('Read an image as a bounded MCP preview, lossless pixel tile, or original. Use preview first for large images, then tile with source-pixel x/y coordinates for details. Original is returned unchanged up to 16 MiB; larger originals remain available through HTTP raw.',
+         {**asset,**props(file='string',mode='string',max_dimension='integer',x='integer',y='integer',size='integer')},['task','file'])
 }
 
 def blocks(result):
