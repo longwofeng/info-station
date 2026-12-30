@@ -760,6 +760,47 @@ class Gateway(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'hourly limit'):
                 s.submit(shared + ':' + '3' * 64, dict(url='https://b23.tv/shared-c'))
 
+    def test_c03_unknown_dispatch_keeps_one_ticket_and_one_quota_reservation(self):
+        from urllib.error import HTTPError
+        key = '9' * 64
+        calls = []
+        def unknown(path, data=None, binary=False):
+            if data is not None:
+                calls.append(path)
+                raise OSError('dispatch response lost')
+            if path.startswith('workflows/'):
+                return {'workflow_runs': []}
+            raise AssertionError(path)
+        with patch.object(s, 'quota_limits', {s.internal_id(key): 1}), patch.object(s, 'gh', unknown):
+            first = s.submit(key, self.a)
+            second = s.submit(key, self.a)
+            self.assertEqual(first['status'], 'pending')
+            self.assertEqual(second['task'], first['task'])
+            self.assertEqual(len(calls), 1)
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(key, dict(url='https://b23.tv/unknown-next'))
+        with s.lock, s.db:
+            self.assertEqual(s.db.execute('select count(*) from tasks where owner=?',
+                                          (key,)).fetchone()[0], 1)
+
+    def test_c03_explicit_upstream_rejection_releases_reserved_quota(self):
+        from urllib.error import HTTPError
+        key = '8' * 64
+        original = s.gh
+        rejected = {'done': False}
+        def reject_once(path, data=None, binary=False):
+            if data is not None and not rejected['done']:
+                rejected['done'] = True
+                raise HTTPError('https://api.github.com/dispatch', 422, 'rejected', {}, None)
+            return original(path, data, binary)
+        with patch.object(s, 'quota_limits', {s.internal_id(key): 1}), patch.object(s, 'gh', reject_once):
+            with self.assertRaises(HTTPError):
+                s.submit(key, self.a)
+            accepted = s.submit(key, dict(url='https://b23.tv/after-rejection'))
+            self.assertIn('task', accepted)
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(key, dict(url='https://b23.tv/over-limit'))
+
     def test_c03_frame_dispatch_uses_the_same_key_quota(self):
         key = 'e' * 64
         source = s.submit(key, self.a)
