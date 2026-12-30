@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
+import admin_panel
 
 def load_keys(env):
     # Only explicit namespaces. Never promote unrelated provider secrets.
@@ -999,6 +1000,13 @@ class Handler(BaseHTTPRequestHandler):
             key_id = internal_id(digest)
             keys.append(dict(key_id=key_id, mode='shared' if shared else 'personal',
                              hourly_task_limit=quota_limits.get(key_id, 600)))
+        if route == 'statistics':
+            now=time.time()
+            start=float(query.get('start',[str(int(now//86400)*86400)])[0])
+            end=float(query.get('end',[str(now)])[0])
+            coverage=self.admin_payload('summary', {})['coverage']
+            with lock, db:
+                return admin_panel.statistics(db,start,end,coverage,now)
         if route == 'keys':
             return dict(schema=1, generated_at=time.time(), keys=keys)
         if route == 'events':
@@ -1039,16 +1047,28 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == '/health':
             mark(protocol='http',operation='health',category='health')
             return self.reply(200,{'ok':True})
+        if path.path == '/admin':
+            mark(protocol='http',operation='admin_shell',category='management')
+            body=admin_panel.HTML.encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            return self.write_body(body)
         if path.path.startswith('/_admin/'):
             route = path.path.removeprefix('/_admin/v1/')
-            mark(protocol='http', operation='admin_'+route, category='admin_denied')
+            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics') else 'unknown'), category='admin_denied')
             if len(self.headers.get_all('Authorization', [])) != 1:
                 return self.reply(401)
             auth = self.headers.get('Authorization', '').encode()
             admin_id = admin_identity(auth)
             if not admin_id or self.headers.get('X-Station-User') is not None:
                 return self.reply(403 if admin_id is None and identity(auth, '') else 401)
-            if route not in ('summary', 'events', 'keys'):
+            if route not in ('summary', 'events', 'keys', 'statistics'):
                 return self.reply(404)
             try:
                 result = self.admin_payload(route, parse_qs(path.query))

@@ -1262,3 +1262,48 @@ class Gateway(unittest.TestCase):
             self.assertEqual(state['status'],'failure')
             self.assertEqual(state['artifact_state'],'missing')
             self.assertTrue(s.execute('a','list',dict(task=task,artifact='fetched-video'))['files'])
+
+    def test_d01_statistics_coverage(self):
+        import admin_panel
+        now=time.time()
+        db=sqlite3.connect(':memory:')
+        db.execute('create table request_events(ts real,payload text)')
+        for event in [dict(category='business',key_id='a',submission='new',response_bytes=10),dict(category='poll',key_id='a',response_bytes=5),dict(category='management',key_id='a'),dict(category='business',key_id='b',artifact_zip_download_bytes=20)]:
+            db.execute('insert into request_events values(?,?)',(now-5,json.dumps(event)))
+        coverage=dict(coverage_start=now-100,retention_days=90,write_failures_since_start=0)
+        result=admin_panel.statistics(db,now-60,now,coverage,now)
+        self.assertTrue(result['complete'])
+        self.assertEqual(result['totals'],dict(requests=3,new_tasks=1,response_bytes=15,artifact_zip_download_bytes=20))
+        self.assertEqual(result['by_key']['a']['requests'],2)
+        self.assertFalse(admin_panel.statistics(db,now-200,now,coverage,now)['complete'])
+        self.assertIsNone(admin_panel.statistics(db,now-200,now-150,coverage,now)['totals'])
+        with self.assertRaises(ValueError):
+            admin_panel.statistics(db,now,now-1,coverage,now)
+        db.close()
+
+    def test_d01_shell_and_admin_statistics(self):
+        from http.client import HTTPConnection
+        import threading
+        admin='z'*32
+        with patch.object(s,'admin_credentials',s.load_admin_keys({'STATION_ADMIN_KEYS':admin},s.credentials)):
+            with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
+                threading.Thread(target=host.serve_forever,daemon=True).start()
+                def call(path,key=None):
+                    conn=HTTPConnection(*host.server_address,timeout=4)
+                    conn.request('GET',path,headers={'Authorization':'Bearer '+key} if key else {})
+                    response=conn.getresponse()
+                    status,body,headers=response.status,response.read(),dict(response.getheaders())
+                    conn.close()
+                    return status,body,headers
+                try:
+                    status,body,headers=call('/admin')
+                    self.assertEqual(status,200)
+                    self.assertIn(b'/ _admin'.replace(b' ',b''),body)
+                    self.assertEqual(headers['Cache-Control'],'no-store')
+                    self.assertEqual(call('/_admin/v1/statistics')[0],401)
+                    self.assertEqual(call('/_admin/v1/statistics','a'*32)[0],403)
+                    self.assertEqual(call('/_admin/v1/statistics',admin)[0],200)
+                    self.assertEqual(call('/_admin/v1/statistics?start=nan',admin)[0],400)
+                    self.assertEqual(len(self.inputs),0)
+                finally:
+                    host.shutdown()
