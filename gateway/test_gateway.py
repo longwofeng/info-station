@@ -102,6 +102,19 @@ class Gateway(unittest.TestCase):
         self.assertNotIn(('owner-a','125','2'),s._artifact_cache)
         self.assertLessEqual(s._artifact_cache_bytes,1024)
 
+    def test_artifact_cache_rejects_invalid_zip(self):
+        calls=[]
+        def download(path,data=None,binary=False):
+            calls.append(path)
+            return io.BytesIO(b'not a ZIP archive')
+        with patch.object(s,'gh',download):
+            for _ in range(2):
+                with self.assertRaises(zipfile.BadZipFile):
+                    with s.cached_artifact('owner-a',127,10) as stream:
+                        stream.read()
+        self.assertEqual(len(calls),2)
+        self.assertEqual(len(s._artifact_cache),0)
+
     def test_artifact_cache_bypasses_oversized_entries(self):
         payload=io.BytesIO()
         with zipfile.ZipFile(payload,'w') as z:
