@@ -28,6 +28,92 @@ class Gateway(unittest.TestCase):
         self.addCleanup(p.stop)
         self.a=dict(url='https://b23.tv/3J33Pxk')
 
+        with s._artifact_cache_lock:
+            for path, size in s._artifact_cache.values():
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+            s._artifact_cache.clear()
+            s._artifact_cache_bytes = 0
+
+    def test_artifact_cache_reuses_zip_and_isolates_owners(self):
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('frames/one.jpg',b'image')
+        raw=payload.getvalue()
+        calls=[]
+        def download(path,data=None,binary=False):
+            calls.append(path)
+            return io.BytesIO(raw)
+        with patch.object(s,'gh',download):
+            for _ in range(2):
+                with s.cached_artifact('owner-a',123,7) as stream:
+                    self.assertEqual(stream.read(),raw)
+            with s.cached_artifact('owner-b',123,7) as stream:
+                self.assertEqual(stream.read(),raw)
+        self.assertEqual(calls,['artifacts/7/zip','artifacts/7/zip'])
+        self.assertEqual(len(s._artifact_cache),2)
+        self.assertLessEqual(s._artifact_cache_bytes,s.MAX_CACHE_BYTES)
+
+    def test_artifact_cache_coalesces_concurrent_downloads(self):
+        import concurrent.futures, threading
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('frames/one.jpg',b'image')
+        raw=payload.getvalue()
+        calls=[]
+        entered=threading.Event()
+        def download(path,data=None,binary=False):
+            calls.append(path)
+            entered.set()
+            time.sleep(0.1)
+            return io.BytesIO(raw)
+        def read():
+            with s.cached_artifact('owner-a',124,8) as stream:
+                return stream.read()
+        with patch.object(s,'gh',download),concurrent.futures.ThreadPoolExecutor(2) as pool:
+            futures=[pool.submit(read) for _ in range(2)]
+            self.assertTrue(entered.wait(1))
+            self.assertEqual([f.result(timeout=2) for f in futures],[raw,raw])
+        self.assertEqual(calls,['artifacts/8/zip'])
+
+    def test_artifact_cache_evicts_lru_within_budget(self):
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('one.txt',b'x'*40)
+        raw=payload.getvalue()
+        def download(path,data=None,binary=False):
+            return io.BytesIO(raw)
+        with patch.object(s,'gh',download),patch.object(s,'MAX_CACHE_ENTRIES',2),patch.object(s,'MAX_CACHE_BYTES',1024):
+            for artifact in (1,2):
+                with s.cached_artifact('owner-a',125,artifact) as stream:
+                    stream.read()
+            with s.cached_artifact('owner-a',125,1) as stream:
+                stream.read()  # artifact 1 becomes most recently used
+            with s.cached_artifact('owner-a',125,3) as stream:
+                stream.read()
+        self.assertIn(('owner-a','125','1'),s._artifact_cache)
+        self.assertIn(('owner-a','125','3'),s._artifact_cache)
+        self.assertNotIn(('owner-a','125','2'),s._artifact_cache)
+        self.assertLessEqual(s._artifact_cache_bytes,1024)
+
+    def test_artifact_cache_bypasses_oversized_entries(self):
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('one.txt',b'x')
+        raw=payload.getvalue()
+        calls=[]
+        def download(path,data=None,binary=False):
+            calls.append(path)
+            return io.BytesIO(raw)
+        with patch.object(s,'gh',download),patch.object(s,'MAX_CACHE_ENTRY_BYTES',1):
+            for _ in range(2):
+                with s.cached_artifact('owner-a',126,9) as stream:
+                    self.assertEqual(stream.read(),raw)
+        self.assertEqual(len(calls),2)
+        self.assertEqual(len(s._artifact_cache),0)
+
     def test_flow(self):
         t=s.submit('a',self.a)['task']
         self.assertEqual(s.submit('a',self.a)['task'],t)

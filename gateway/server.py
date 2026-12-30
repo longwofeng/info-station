@@ -1,5 +1,8 @@
 """Info Station. Single process behind an HTTPS proxy."""
 import codecs, contextvars
+import atexit, shutil
+from collections import OrderedDict
+from contextlib import contextmanager
 import base64, hashlib, hmac, json, mimetypes, os, re, secrets, sqlite3, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
@@ -46,6 +49,9 @@ MAX_INDEX_BYTES = 4 * 1024 * 1024
 MAX_CATALOG_FILES = 5000
 MAX_READ_BYTES = 1024 * 1024
 MAX_RAW_BYTES = 512 * 1024 * 1024
+MAX_CACHE_BYTES = 256 * 1024 * 1024
+MAX_CACHE_ENTRY_BYTES = 128 * 1024 * 1024
+MAX_CACHE_ENTRIES = 8
 MAX_OVERVIEW_TEXT_BYTES = 256 * 1024
 MAX_OVERVIEW_IMAGES = 8
 MAX_OVERVIEW_IMAGE_BYTES = 4 * 1024 * 1024
@@ -61,6 +67,16 @@ url_pattern = r'https://(?:(?:www\.|m\.)?bilibili\.com/video/BV[a-zA-Z0-9]{10}/?
 # Request-local fields are populated only from validated operations and tasks.
 _usage = contextvars.ContextVar('usage', default=None)
 db.execute('create table if not exists request_events (id integer primary key, ts real, payload text)')
+
+# ZIP artifacts are immutable by GitHub artifact ID. Cache them only after the
+# caller has authenticated and resolve() has confirmed the artifact is valid.
+# The owner is part of the key so shared-group members never share local files.
+_ARTIFACT_CACHE_DIR = tempfile.mkdtemp(prefix='info-station-artifacts-')
+atexit.register(shutil.rmtree, _ARTIFACT_CACHE_DIR, ignore_errors=True)
+_artifact_cache = OrderedDict()  # (owner, run, artifact_id) -> (path, size)
+_artifact_cache_bytes = 0
+_artifact_cache_lock = threading.RLock()
+_artifact_download_locks = {}
 
 def mark(**fields):
     event = _usage.get()
@@ -114,6 +130,98 @@ def gh(path, data=None, binary=False):
                 f.close()
                 raise ValueError('artifact archive exceeds 512 MiB limit')
             f.write(chunk)
+
+@contextmanager
+def cached_artifact(owner, run, artifact_id):
+    """Yield a verified ZIP from a bounded, per-owner cache; coalesce concurrent misses."""
+    global _artifact_cache_bytes
+    key = (owner, str(run), str(artifact_id))
+    with _artifact_cache_lock:
+        entry = _artifact_cache.get(key)
+        if entry and os.path.isfile(entry[0]):
+            _artifact_cache.move_to_end(key)
+            stream = open(entry[0], 'rb')
+            gate = None
+        else:
+            if entry:
+                _artifact_cache_bytes -= entry[1]
+                _artifact_cache.pop(key, None)
+            gate = _artifact_download_locks.setdefault(key, threading.Lock())
+            stream = None
+    if stream is not None:
+        try:
+            yield stream
+        finally:
+            stream.close()
+        return
+
+    # Only one caller downloads a given artifact for a given authenticated owner.
+    with gate:
+        with _artifact_cache_lock:
+            entry = _artifact_cache.get(key)
+            if entry and os.path.isfile(entry[0]):
+                _artifact_cache.move_to_end(key)
+                stream = open(entry[0], 'rb')
+                cached = True
+                path = None
+            else:
+                stream = None
+                cached = False
+                path = None
+
+        if stream is None:
+            fd, path = tempfile.mkstemp(prefix='artifact-', suffix='.zip', dir=_ARTIFACT_CACHE_DIR)
+            try:
+                with os.fdopen(fd, 'wb') as target:
+                    with gh('artifacts/%s/zip' % artifact_id, binary=True) as source:
+                        total = 0
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            total += len(chunk)
+                            if total > MAX_ARCHIVE_BYTES:
+                                raise ValueError('artifact archive exceeds 512 MiB limit')
+                            target.write(chunk)
+                size = os.path.getsize(path)
+                if size <= MAX_CACHE_ENTRY_BYTES and MAX_CACHE_ENTRIES > 0 and MAX_CACHE_BYTES > 0:
+                    with _artifact_cache_lock:
+                        while _artifact_cache and (
+                            len(_artifact_cache) >= MAX_CACHE_ENTRIES or
+                            _artifact_cache_bytes + size > MAX_CACHE_BYTES
+                        ):
+                            _, (old_path, old_size) = _artifact_cache.popitem(last=False)
+                            _artifact_cache_bytes -= old_size
+                            try:
+                                os.unlink(old_path)
+                            except FileNotFoundError:
+                                pass
+                        if size <= MAX_CACHE_BYTES:
+                            _artifact_cache[key] = (path, size)
+                            _artifact_cache_bytes += size
+                            cached = True
+                        else:
+                            cached = False
+                else:
+                    cached = False
+                stream = open(path, 'rb')
+            except Exception:
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+                raise
+
+        try:
+            yield stream
+        finally:
+            stream.close()
+            if not cached and path:
+                try:
+                    os.unlink(path)
+                except FileNotFoundError:
+                    pass
+
 
 def check(cond, msg='invalid arguments'):
     if not cond:
@@ -336,7 +444,7 @@ def execute(owner,op,a,raw=False):
     if name not in state['artifacts'] and state['status']!='success':
         return state  # Keep terminal reason; still allow explicit reads of surviving files.
     check(name in state['artifacts'],'artifact unavailable')
-    with gh('artifacts/%s/zip'%state['artifacts'][name],binary=True) as f, zipfile.ZipFile(f) as z:
+    with cached_artifact(owner, state['run'], state['artifacts'][name]) as f, zipfile.ZipFile(f) as z:
         validate_archive(z)
         if op=='list':
             return dict(files=catalog(z,a))
