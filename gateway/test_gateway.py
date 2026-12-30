@@ -7,7 +7,10 @@ class Gateway(unittest.TestCase):
     def setUp(self):
         s.db.execute('delete from tasks')
         self.inputs=[]
+        self.binary_downloads=0
         def fake(path,data=None,binary=False):
+            if binary:
+                self.binary_downloads+=1
             if data:
                 self.inputs.append(data['inputs'])
                 return {}
@@ -122,6 +125,7 @@ class Gateway(unittest.TestCase):
         self.assertEqual(s.submit('a',dict(self.a,level='L3'))['reuse_run'],1)
         self.assertEqual(len(s.execute('a','list',dict(task=t,start=1,end=3))['files']),1)
         self.assertEqual(s.blocks(s.execute('a','overview',dict(task=t)))[-1]['type'],'image')
+        self.assertEqual(self.binary_downloads,1,'overview/list should share one downloaded ZIP')
         self.assertRaises(ValueError,s.execute,'a','read',dict(task=t,file='../secret'))
         s.db.execute('delete from tasks')
         self.assertRaises(ValueError,s.execute,'b','status',dict(task=t))
