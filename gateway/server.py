@@ -534,12 +534,18 @@ def request_frame(owner,a):
         path='frames/'+frame_name
         check(path in z.namelist(),'extracted frame file is missing')
         info=z.getinfo(path)
-        check(0<info.file_size<=MAX_MCP_ORIGINAL_IMAGE_BYTES,'frame exceeds 16 MiB MCP image limit')
+        check(info.file_size>0,'extracted frame is empty')
+        result=dict(task=row[0],status='success',source_task=a['task'],source_run=source_run,
+                    frame_run=state['run'],frame_artifact='review',frame_path=path,
+                    frame_bytes=info.file_size,**meta)
+        if info.file_size>MAX_MCP_ORIGINAL_IMAGE_BYTES:
+            result.update(image_available_via='raw',
+                          message='Frame exceeds the MCP image block limit; retrieve the unchanged PNG with raw using this frame task, artifact=review and frame_path.')
+            return result
         data=z.read(path)
         check(data.startswith(b'\x89PNG\r\n\x1a\n'),'extracted frame is not a PNG')
-        return dict(task=row[0],status='success',source_task=a['task'],source_run=source_run,
-                    frame_run=state['run'],**meta,pictures=[
-                        dict(file=path,data=base64.b64encode(data).decode(),mime='image/png')])
+        result['pictures']=[dict(file=path,data=base64.b64encode(data).decode(),mime='image/png')]
+        return result
 
 def execute(owner,op,a,raw=False):
     check(isinstance(a,dict))
