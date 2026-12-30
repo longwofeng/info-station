@@ -985,7 +985,9 @@ class Handler(BaseHTTPRequestHandler):
                     'video_reuse_requested','source_run','video_reuse_count',
                     'ocr_track_reuse_count','speech_track_reuse_count',
                     'text_track_reuse_count','frame_extraction_count',
-                    'artifact_cache_entries','artifact_cache_bytes','event_id',\n                    'artifact_cache_hits','artifact_cache_misses','artifact_cache_coalesced_hits',\n                    'artifact_zip_downloads','artifact_zip_download_bytes','frame_dispatches',
+                    'artifact_cache_entries','artifact_cache_bytes','event_id',
+                    'artifact_cache_hits','artifact_cache_misses','artifact_cache_coalesced_hits',
+                    'artifact_zip_downloads','artifact_zip_download_bytes','frame_dispatches',
                 }
                 for row_id, ts, payload in rows:
                     source = json.loads(payload)
