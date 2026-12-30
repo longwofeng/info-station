@@ -454,12 +454,12 @@ def request_frame(owner,a):
     check('images' not in source_spec and isinstance(source_spec.get('url'),str) and source_spec['url'],
           'frame extraction requires an existing video task')
     source_state=observed(resolve(source))
-    if source_state['status'] not in ('success',) or 'fetched-video' not in source_state.get('artifacts',{}):
+    source_run=source_state.get('run')
+    if not source_run:
         return dict(status='source_unavailable',source_task=a['task'],
                     source_status=source_state['status'],
                     source_artifact_state=source_state.get('artifact_state','unknown'),
-                    message='A successful, unexpired fetched-video artifact is required; no new video download was started.')
-    source_run=source_state['run']
+                    message='The source task has no confirmed workflow run; no new video download was started.')
     frame_spec=dict(url=source_spec['url'],level='L3',frame_only=True,frame_at=requested,
                     reuse_run=str(source_run),source_task=a['task'],dispatch_ref='default-test')
     spec=json.dumps(frame_spec,sort_keys=True)
@@ -467,6 +467,11 @@ def request_frame(owner,a):
         row=db.execute('select * from tasks where owner=? and spec=? order by created desc limit 1',
                        (owner,spec)).fetchone()
         if row is None:
+            if source_state['status']!='success' or 'fetched-video' not in source_state.get('artifacts',{}):
+                return dict(status='source_unavailable',source_task=a['task'],
+                            source_status=source_state['status'],
+                            source_artifact_state=source_state.get('artifact_state','unknown'),
+                            message='A successful, unexpired fetched-video artifact is required; no new video download was started.')
             now=time.time()
             group=owner.split(':',1)[0]
             used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
