@@ -37,6 +37,7 @@ class Gateway(unittest.TestCase):
             s._artifact_cache.clear()
             s._artifact_cache_bytes = 0
 
+    # B01: verify per-owner reuse, concurrent miss coalescing, and bounded LRU eviction.
     def test_artifact_cache_reuses_zip_and_isolates_owners(self):
         payload=io.BytesIO()
         with zipfile.ZipFile(payload,'w') as z:
