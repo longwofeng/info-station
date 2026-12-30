@@ -203,7 +203,7 @@ def submit(owner,a):
         group=owner.split(':',1)[0]
         used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
                         (now-3600,group,group+':*')).fetchone()[0]
-        check(used<30,'hourly limit')
+        check(used<600,'hourly limit')
         if reuse_run:
             d['reuse_run']=reuse_run
         tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
