@@ -86,10 +86,17 @@ jobs:
               raw=d['url']
               level=d.get('level','L3')
               reuse=str(d.get('reuse_run',''))
+              frame_only=d.get('frame_only',False)
+              frame_at=d.get('frame_at')
               if level not in ('L1','L2','L3') or (reuse and not re.fullmatch('[0-9]+',reuse)): raise ValueError('level or reuse')
+              if type(frame_only) is not bool: raise ValueError('frame_only must be boolean')
+              if frame_only and (not reuse or type(frame_at) not in (int,float) or not 0<=frame_at<=86400):
+                  raise ValueError('frame-only request requires a source run and valid frame_at')
               with open(os.environ['GITHUB_OUTPUT'],'a') as f:
                   if level!='L1': print('level='+level,file=f)
                   print('reuse='+reuse,file=f)
+                  print('frame_only='+str(frame_only).lower(),file=f)
+                  if frame_only: print('frame_at='+str(frame_at),file=f)
               opts=dict(grid='auto',fps=1,start=0,seconds=30,ocr=False,speech=False)
               opts.update({k:d[k] for k in opts if k in d})
               if opts['grid'] not in ('auto','2x2','2x3','3x3','4x4') or opts['fps'] not in (.5,1,2,3,5,10): raise ValueError('layout')
@@ -121,13 +128,24 @@ jobs:
           REUSE: ${{ steps.resolve.outputs.reuse }}
           GH_TOKEN: ${{ github.token }}
         run: python core/storage/reuse.py
+      - name: Restore exact source video for single-frame extraction
+        if: steps.resolve.outputs.frame_only == 'true'
+        env:
+          REUSE_RUN: ${{ steps.resolve.outputs.reuse }}
+          GH_TOKEN: ${{ github.token }}
+        run: python core/storage/reuse_frame_video.py
+      - name: Verify single-frame source was reused
+        if: steps.resolve.outputs.frame_only == 'true'
+        run: |
+          test -s output/video.mp4
+          ffprobe -v error -select_streams v:0 output/video.mp4
       - name: Install Playwright for Bilibili
-        if: env.is_bilibili == 'true' && (env.REUSED != 'true' || env.SUBS != 'true')
+        if: env.is_bilibili == 'true' && steps.resolve.outputs.frame_only != 'true' && (env.REUSED != 'true' || env.SUBS != 'true')
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
       - name: Download Bilibili video audio and metadata
-        if: env.is_bilibili == 'true' && env.REUSED != 'true'
+        if: env.is_bilibili == 'true' && steps.resolve.outputs.frame_only != 'true' && env.REUSED != 'true'
         env:
           VIDEO_URL: ${{ env.VF_URL }}
         run: |
@@ -139,13 +157,13 @@ jobs:
           fi
           ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration,size -of json output/video.mp4 > output/video-ffprobe.json
       - name: Fetch native Bilibili AI subtitles (no ASR)
-        if: env.is_bilibili == 'true' && env.SUBS != 'true'
+        if: env.is_bilibili == 'true' && steps.resolve.outputs.frame_only != 'true' && env.SUBS != 'true'
         continue-on-error: true
         env:
           VIDEO_URL: ${{ env.VF_URL }}
         run: python modules/video/providers/bilibili/bilibili_native_integrated.py "$VIDEO_URL" --output output/subtitles
       - name: Download other public video URLs with yt-dlp
-        if: env.is_bilibili == 'false' && !contains(env.VF_URL, 'bilibili.com')
+        if: env.is_bilibili == 'false' && steps.resolve.outputs.frame_only != 'true' && !contains(env.VF_URL, 'bilibili.com')
         env:
           VIDEO_URL: ${{ env.VF_URL }}
         shell: bash
@@ -153,7 +171,7 @@ jobs:
           mkdir -p output
           yt-dlp --no-playlist --merge-output-format mp4 --recode-video mp4 -o 'output/video.%(ext)s' -- "$VIDEO_URL"
       - name: Extract review frames
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' && steps.resolve.outputs.frame_only != 'true'
         run: |
           test -s output/video.mp4
           mkdir -p output/frames
@@ -163,7 +181,7 @@ jobs:
             test -s output/frames/$p.jpg
           done
       - name: Download optional Bilibili cover
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' && steps.resolve.outputs.frame_only != 'true'
         continue-on-error: true
         run: |
           python - <<'PY'
@@ -186,7 +204,7 @@ jobs:
           Path("cover.jpg").replace(root / "cover.jpg")
           PY
       - name: Recover matching text tracks on a repeat reading
-        if: env.REUSED == 'true' && (steps.resolve.outputs.ocr == 'true' || steps.resolve.outputs.speech == 'true')
+        if: env.REUSED == 'true' && steps.resolve.outputs.frame_only != 'true' && (steps.resolve.outputs.ocr == 'true' || steps.resolve.outputs.speech == 'true')
         continue-on-error: true
         env:
           LEVEL: ${{ steps.resolve.outputs.level }}
@@ -201,7 +219,7 @@ jobs:
         run: python core/storage/reuse_tracks.py
       - name: Optional clip boards and independent text tracks
         id: enhance
-        if: (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
+        if: steps.resolve.outputs.frame_only != 'true' && (steps.resolve.outputs.grid != '' || (github.event_name == 'workflow_dispatch' && inputs.grid != 'off')) && env.is_bilibili == 'true'
         continue-on-error: true
         env:
           LEVEL: ${{ steps.resolve.outputs.level }}
@@ -236,17 +254,25 @@ jobs:
             python modules/video/reading/speech_clip.py output/video.mp4 sherpa-*/ output/enhanced/asr.json "$START" "$LENGTH"
             fi
           fi
+      - name: Extract one source-resolution frame
+        if: steps.resolve.outputs.frame_only == 'true'
+        env:
+          FRAME_AT: ${{ steps.resolve.outputs.frame_at }}
+        run: |
+          mkdir -p output/frames
+          python modules/video/reading/extract_frame.py output/video.mp4 output/frames/frame.jpg "$FRAME_AT"
       - name: Combine available tracks into timed segments
         if: always() && hashFiles('output/enhanced/index.json') != ''
         continue-on-error: true
         id: combine
         run: python modules/video/reading/timeline.py
       - uses: actions/upload-artifact@v4
-        if: env.is_bilibili == 'true'
+        if: env.is_bilibili == 'true' || steps.resolve.outputs.frame_only == 'true'
         with:
           name: review
           path: |
             output/video-metadata.json
+            output/frame.json
             output/cover.jpg
             output/frames/*.jpg
             output/enhanced/board-*.jpg
@@ -254,6 +280,7 @@ jobs:
             output/subtitles/**/*.srt
           retention-days: 1
       - name: Upload video and available metadata
+        if: steps.resolve.outputs.frame_only != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: fetched-video
@@ -266,6 +293,19 @@ jobs:
             output/subtitles/*.srt
           if-no-files-found: error
           retention-days: 1
+      - name: Verify single-frame artifact
+        if: steps.resolve.outputs.frame_only == 'true'
+        run: |
+          test -s output/frame.json
+          test -s output/frames/frame.jpg
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path('output/frame.json').read_text())
+          assert d['frame_file']=='frame.jpg'
+          assert d['width']>0 and d['height']>0
+          assert d['actual_time']>=d['requested_time']-0.000001
+          PY
       - name: Verify requested reading after preserving fallback artifacts
         if: steps.enhance.outcome != 'skipped'
         env:
