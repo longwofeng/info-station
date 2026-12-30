@@ -87,7 +87,14 @@ class Client:
         assert "error" not in body, (name, body)
         result = body["result"]
         text_parts = [x["text"] for x in result.get("content", []) if x.get("type") == "text"]
-        parsed = json.loads(text_parts[0]) if text_parts else {}
+        if not text_parts:
+            parsed = {}
+        else:
+            try:
+                parsed = json.loads(text_parts[0])
+            except json.JSONDecodeError:
+                # MCP tool errors may be plain text (for example, "unknown task").
+                parsed = {"message": text_parts[0]}
         return parsed, result
 
     def whoami(self):

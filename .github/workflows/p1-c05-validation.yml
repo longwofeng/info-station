@@ -1,12 +1,6 @@
 name: P1-C05 real Agent continuous reading and ledger verification
 run-name: P1-C05 live MCP / ledger verification
 on:
-  push:
-    branches: [default-test]
-    paths:
-      - 'development/tools/p1_c05_live_check.py'
-      - '.github/workflows/p1-c05-validation.yml'
-      - 'gateway/**'
   workflow_dispatch:
 permissions:
   contents: read
