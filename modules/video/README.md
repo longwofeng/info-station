@@ -10,4 +10,4 @@
 
 平台获取输出视频文件及可用元数据、封面、原生字幕，供统一阅读链使用。当前不承诺其他平台可用。新平台按实际需求建立专用适配，不复制整套阅读链。
 
-源码已迁入 providers/bilibili 与 reading；[工作流](../../.github/workflows/)入口保持原路径。参见[视频研发资料](../../docs/modules/video/)。
+源码已迁入 providers/bilibili 与 reading；[工作流](../../.github/workflows/)入口保持原路径。参见[视频研发资料](../../development/research/modules/video/)。

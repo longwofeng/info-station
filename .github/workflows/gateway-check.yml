@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['gateway/live.py']
+    paths: ['development/tools/live.py']
 permissions:
   contents: read
   actions: write
@@ -19,6 +19,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: STATION_KEYS="$(openssl rand -hex 32)" python3 -u gateway/live.py "${{ matrix.kind }}"
+      - run: STATION_KEYS="$(openssl rand -hex 32)" python3 -u development/tools/live.py "${{ matrix.kind }}"
         env:
           GH_TOKEN: ${{ github.token }}
