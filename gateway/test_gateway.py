@@ -209,6 +209,7 @@ class Gateway(unittest.TestCase):
         for conclusion,artifacts,expected_status,expected_artifact in cases:
             with self.subTest(conclusion=conclusion,artifacts=artifacts):
                 task=s.submit('a',dict(self.a,level='L2'))['task']
+                dispatch_count=len(self.inputs)
                 self.simulate_restart()
                 original=s.gh
                 def upstream(path,data=None,binary=False):
@@ -223,7 +224,7 @@ class Gateway(unittest.TestCase):
                     state=s.execute('a','status',dict(task=task))
                 self.assertEqual(state['status'],expected_status)
                 self.assertEqual(state['artifact_state'],expected_artifact)
-                self.assertEqual(len(self.inputs),1)
+                self.assertEqual(len(self.inputs),dispatch_count,'recovery must not dispatch another workflow')
 
     def test_restart_recovery_rejects_wrong_owner_tampering_and_expired_ticket(self):
         task=s.submit('a',self.a)['task']
