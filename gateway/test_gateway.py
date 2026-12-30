@@ -235,7 +235,7 @@ class Gateway(unittest.TestCase):
                 post('v1/whoami',{},**shared('invalid!'))
 
     def test_quota(self):
-        for i in range(30):
+        for i in range(600):
             s.submit('group:'+str(i),self.a)
         self.assertRaisesRegex(ValueError,'hourly limit',s.submit,'group:new',self.a)
         self.assertIn('task',s.submit('other',self.a))
