@@ -849,7 +849,8 @@ class Gateway(unittest.TestCase):
             admin = [x for x in recorded if x.get('operation') == 'admin_summary']
             health_events = [x for x in recorded if x.get('operation') == 'health']
             business = [x for x in recorded if x.get('operation') == 'submit']
-            self.assertTrue(admin and admin[-1]['category'] == 'management')
+            self.assertTrue(any(x['category'] == 'management' for x in admin))
+            self.assertTrue(any(x['category'] == 'admin_denied' for x in admin))
             self.assertTrue(health_events and health_events[-1]['category'] == 'health')
             self.assertTrue(business and business[-1]['category'] == 'business')
 
