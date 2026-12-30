@@ -1307,3 +1307,40 @@ class Gateway(unittest.TestCase):
                     self.assertEqual(len(self.inputs),0)
                 finally:
                     host.shutdown()
+
+    def test_d02_hourly_buckets_and_period_totals(self):
+        import admin_panel
+        now=1800000000.0
+        db=sqlite3.connect(':memory:')
+        db.execute('create table request_events(ts real,payload text)')
+        events=[
+            (now-7200,dict(category='business',key_id='a',submission='new',response_bytes=100)),
+            (now-3600,dict(category='poll',key_id='a',response_bytes=20)),
+            (now-1800,dict(category='health',key_id='a',response_bytes=500)),
+            (now-900,dict(category='business',key_id='b',artifact_zip_download_bytes=40)),
+        ]
+        db.executemany('insert into request_events(ts,payload) values(?,?)',[(ts,json.dumps(e)) for ts,e in events])
+        coverage=dict(coverage_start=now-86400,retention_days=90,write_failures_since_start=0)
+        out=admin_panel.statistics(db,now-86400,now,coverage,now)
+        self.assertEqual(out['schema'],2)
+        self.assertEqual(out['totals']['requests'],3)
+        self.assertEqual(out['totals']['new_tasks'],1)
+        self.assertEqual(out['totals']['response_bytes'],120)
+        self.assertEqual(out['totals']['artifact_zip_download_bytes'],40)
+        self.assertEqual(sum(x['requests'] for x in out['buckets']),3)
+        self.assertEqual(sum(x['new_tasks'] for x in out['buckets']),1)
+        self.assertEqual(out['by_key']['a']['requests'],2)
+        db.close()
+
+    def test_d02_dashboard_is_responsive_and_manual_refresh_only(self):
+        import admin_panel
+        self.assertIn('name="viewport"',admin_panel.HTML)
+        self.assertIn('最近 24 小时',admin_panel.HTML)
+        self.assertIn('最近 7 天',admin_panel.HTML)
+        self.assertIn('aria-label="每小时业务请求趋势"',admin_panel.HTML)
+        self.assertIn("onchange=()=>{if(credential)load();}",admin_panel.HTML)
+        self.assertNotIn('setInterval(',admin_panel.HTML)
+        self.assertNotIn('localStorage',admin_panel.HTML)
+        self.assertNotIn('sessionStorage',admin_panel.HTML)
+        self.assertIn('/_admin/v1/summary',admin_panel.HTML)
+        self.assertIn('/_admin/v1/statistics',admin_panel.HTML)
