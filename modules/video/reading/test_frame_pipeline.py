@@ -55,7 +55,7 @@ class FramePipeline(unittest.TestCase):
                 self.assertEqual((meta['width'],meta['height']),(1600,900))
                 self.assertGreaterEqual(meta['actual_time'],2.017)
                 self.assertLess(meta['actual_time'],2.1)
-                self.assertTrue(frame.read_bytes().startswith(b'\\x89PNG\\r\\n\\x1a\\n'))
+                self.assertTrue(frame.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
             finally:
                 os.chdir(old)
 
