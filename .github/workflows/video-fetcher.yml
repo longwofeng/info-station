@@ -273,6 +273,7 @@ jobs:
           path: |
             output/video-metadata.json
             output/frames/frame.json
+            output/frames/frame.png
             output/cover.jpg
             output/frames/*.jpg
             output/enhanced/board-*.jpg
@@ -301,7 +302,7 @@ jobs:
           python - <<'PY'
           import json
           from pathlib import Path
-          d=json.loads(Path('output/frame.json').read_text())
+          d=json.loads(Path('output/frames/frame.json').read_text())
           assert d['frame_file']=='frame.png'
           assert d['width']>0 and d['height']>0
           assert d['actual_time']>=d['requested_time']-0.000001
