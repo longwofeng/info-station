@@ -921,7 +921,7 @@ class Gateway(unittest.TestCase):
     def test_c02_admin_data_is_allowlisted_and_read_only(self):
         with s.lock, s.db:
             s.db.execute('delete from request_events')
-        s.record(dict(ts=100.0, category='business', operation='submit',
+        s.record(dict(ts=time.time(), category='business', operation='submit',
                       key_id='safe-key', task_id='safe-task', response_bytes=123,
                       url='https://private.example/secret', request_body='private',
                       authorization='Bearer ' + 'a' * 32, member='sensitive-member'))
@@ -975,7 +975,7 @@ class Gateway(unittest.TestCase):
             first.commit()
             first.close()
             reopened = sqlite3.connect(path)
-            self.assertEqual(reopened.execute('select ledger_id from ledger_meta').fetchone()[0], 'stable-ledger')
+            self.assertEqual(reopened.execute("select value from ledger_meta where key='ledger_id'").fetchone()[0], 'stable-ledger')
             self.assertEqual(reopened.execute('select count(*) from request_events').fetchone()[0], 1)
             reopened.close()
 
