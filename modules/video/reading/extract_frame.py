@@ -39,7 +39,7 @@ def extract(video,out,requested):
     expression=f"select='gte(t,{requested:.6f})',showinfo"
     proc=subprocess.run([
         'ffmpeg','-hide_banner','-loglevel','info','-noautorotate','-i',str(video),
-        '-vf',expression,'-fps_mode','passthrough','-frames:v','1','-q:v','2',
+        '-vf',expression,'-fps_mode','passthrough','-frames:v','1',
         '-y',str(out)
     ],capture_output=True,text=True)
     if proc.returncode or not out.is_file() or out.stat().st_size<=0:
@@ -63,7 +63,7 @@ def extract(video,out,requested):
         raise ValueError('extracted frame resolution differs from source video')
     result=dict(requested_time=round(requested,6),actual_time=round(actual,6),
                 source_width=sw,source_height=sh,width=width,height=height,
-                frame_file=out.name,mime='image/jpeg',lossy=False,
+                frame_file=out.name,mime='image/png',lossy=False,
                 extraction='ffmpeg-source-frame')
     out.with_suffix('.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
     return result
@@ -75,7 +75,13 @@ def main():
     p.add_argument('output')
     p.add_argument('time',type=float)
     a=p.parse_args()
-    print(json.dumps(extract(a.video,a.output,a.time),ensure_ascii=False))
+    try:
+        print(json.dumps(extract(a.video,a.output,a.time),ensure_ascii=False))
+    except Exception as exc:
+        error_path=Path(a.output).with_suffix('.json')
+        error_path.parent.mkdir(parents=True,exist_ok=True)
+        error_path.write_text(json.dumps(dict(status='error',error=str(exc)[:160]),ensure_ascii=False),encoding='utf-8')
+        raise
 
 
 if __name__=='__main__':
