@@ -32,7 +32,7 @@ class ExtractFrame(unittest.TestCase):
         self.assertEqual((result['width'],result['height']),(1280,720))
         self.assertEqual(result['mime'],'image/png')
         self.assertFalse(result['lossy'])
-        self.assertTrue(output.read_bytes().startswith(b'\\x89PNG\\r\\n\\x1a\\n'))
+        self.assertTrue(output.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'))
         self.assertTrue(output.with_suffix('.json').is_file())
 
     def test_time_outside_duration_is_rejected_without_frame(self):
