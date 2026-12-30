@@ -1,0 +1,21 @@
+name: D04 browser acceptance
+on:
+  push:
+    branches: [default-test]
+    paths: ['development/tools/d04_browser.py', '.github/workflows/d04-browser.yml']
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r gateway/requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=gateway python development/tools/d04_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d04-browser-evidence
+          path: browser-evidence/
