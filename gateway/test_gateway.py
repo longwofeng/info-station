@@ -167,9 +167,10 @@ class Gateway(unittest.TestCase):
         event={}
         token=s._usage.set(event)
         try:
-            for _ in range(2):
-                with s.cached_artifact('owner-a',128,11) as stream:
-                    self.assertEqual(stream.read(),raw)
+            with patch.object(s,'gh',lambda *args,**kwargs: io.BytesIO(raw)):
+                for _ in range(2):
+                    with s.cached_artifact('owner-a',128,11) as stream:
+                        self.assertEqual(stream.read(),raw)
         finally:
             s._usage.reset(token)
         self.assertEqual(event['artifact_cache_misses'],1)
