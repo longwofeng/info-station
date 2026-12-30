@@ -6,6 +6,18 @@
 
 也可在 Python 3.12 上预设 GH_TOKEN、STATION_KEYS，运行 python gateway/server.py，默认监听 127.0.0.1:8080。网关默认最多同时处理 8 个连接，超出时返回 HTTP 503 和 Retry-After: 3；可用 STATION_MAX_CONNECTIONS 调整，范围 1–64。公网必须放在 HTTPS 反向代理之后，并在代理层继续限制请求速率及读取超时。单进程，可设置 STATION_DB 到持久目录的 SQLite 路径。GET /health 只检查进程。浏览器带 Origin 时需显式设置 STATION_ORIGIN 为唯一可信来源。优先使用服务端 Agent。
 
+## 独立管理员只读接口（C02）
+
+管理员身份与个人/共享业务密钥完全分离。仅在网关服务端环境变量中配置 `STATION_ADMIN_KEYS`，值为一把或多把逗号分隔的独立随机密钥（每把至少 32 个可打印 ASCII 字符，建议 64 位十六进制）。不得复用 `STATION_KEYS`、`STATION_SHARED_KEYS`、任何个人/组密钥或 GitHub Token。管理员密钥不发给普通 Agent，不写入仓库、URL、日志或客户端业务配置。删除密钥并重新部署即可撤销；当前不支持热加载。未配置时管理员接口关闭，不影响原业务 API/MCP。
+
+管理员只读入口使用单独的服务端路由，不属于公开业务 API/MCP 工具：
+
+- `GET /_admin/v1/summary`：数据覆盖、事件数量、任务数量及按内部密钥 ID 汇总的任务数。
+- `GET /_admin/v1/keys`：仅列出内部密钥 ID 与 personal/shared 类型，不返回密钥或环境变量名称。
+- `GET /_admin/v1/events?limit=50`：最近请求事件，limit 为 1–200；只返回允许字段，不返回 URL、请求正文、Authorization、Cookie 或成员自报标签。
+
+使用 `Authorization: Bearer <管理员密钥>`。管理路由只接受 GET；POST 返回 405。无凭据返回 401，业务密钥/伪造成员标签不能进入管理接口，错误凭据返回 403。健康检查仍是独立的 `GET /health`，不需要管理员密钥。所有管理响应使用 `Cache-Control: no-store`。接口只读，不会派发工作流、生成高清帧、修改密钥或删除数据。SQLite 未配置 `STATION_DB` 时，摘要明确标记 `process_memory`，不能把当前进程内记录误认为长期账本。
+
 ## 个人与多人接入
 
 在 Render 服务 Environment 设置变量，保存并部署后生效。每个值使用独立的随机密钥，建议 64 位十六进制。禁止使用 GitHub 令牌。密钥不能同时属于两种模式。

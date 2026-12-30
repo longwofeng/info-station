@@ -749,6 +749,81 @@ class Gateway(unittest.TestCase):
         self.assertNotIn('admin', s.tools)
         self.assertNotIn('/v1/admin', ['/v1/' + x for x in (*s.tools, 'raw', 'whoami')])
 
+    def test_c02_admin_credentials_are_separate_and_revocable(self):
+        business = s.load_keys({'STATION_KEYS': 'a' * 32})
+        with self.assertRaisesRegex(RuntimeError, 'must be separate'):
+            s.load_admin_keys({'STATION_ADMIN_KEYS': 'a' * 32}, business)
+        with self.assertRaisesRegex(RuntimeError, 'Invalid administrator'):
+            s.load_admin_keys({'STATION_ADMIN_KEYS': 'x' * 31}, business)
+        admin = s.load_admin_keys({'STATION_ADMIN_KEYS': 'z' * 40}, business)
+        auth = ('Bearer ' + 'z' * 40).encode()
+        with patch.object(s, 'admin_credentials', admin):
+            self.assertIsNotNone(s.admin_identity(auth))
+        with patch.object(s, 'admin_credentials', {}):
+            self.assertIsNone(s.admin_identity(auth))
+
+    def test_c02_admin_data_is_allowlisted_and_read_only(self):
+        s.record(dict(ts=100.0, category='business', operation='submit',
+                      key_id='safe-key', task_id='safe-task', response_bytes=123,
+                      url='https://private.example/secret', request_body='private',
+                      authorization='Bearer ' + 'a' * 32, member='sensitive-member'))
+        payload = s.Handler.admin_payload.__get__(object.__new__(s.Handler), s.Handler)
+        with patch.object(s, 'credentials', {'1' * 64: False, '2' * 64: True}):
+            events = payload('events', {'limit': ['10']})
+            summary = payload('summary', {})
+            keys = payload('keys', {})
+        rendered = json.dumps([events, summary, keys])
+        for secret in ('private.example', 'private', 'Bearer ', 'sensitive-member'):
+            self.assertNotIn(secret, rendered)
+        self.assertEqual(events['events'][0]['operation'], 'submit')
+        self.assertEqual(events['events'][0]['key_id'], 'safe-key')
+        self.assertEqual(summary['coverage']['event_count'], 1)
+        self.assertEqual(summary['task_count'], 0)
+        self.assertEqual(len(keys['keys']), 2)
+        self.assertTrue(all('key_id' in row and 'mode' in row for row in keys['keys']))
+
+    def test_c02_admin_http_access_matrix_and_management_accounting(self):
+        import threading
+        from urllib import request as http, error as http_error
+        host = s.ThreadingHTTPServer(('127.0.0.1', 0), s.Handler)
+        threading.Thread(target=host.serve_forever, daemon=True).start()
+        self.addCleanup(host.server_close)
+        self.addCleanup(host.shutdown)
+        def get(key=None, endpoint='/_admin/v1/summary', member=None):
+            headers = {}
+            if key is not None:
+                headers['Authorization'] = 'Bearer ' + key
+            if member is not None:
+                headers['X-Station-User'] = member
+            req = http.Request('http://127.0.0.1:%d%s' % (host.server_port, endpoint), headers=headers)
+            try:
+                with http.urlopen(req) as response:
+                    return response.status, json.loads(response.read())
+            except http_error.HTTPError as exc:
+                return exc.code, exc.read()
+        cfg = {'STATION_KEYS': 'a' * 32, 'STATION_GROUP_team': 'b' * 32}
+        with patch.object(s, 'credentials', s.load_keys(cfg)), patch.object(
+                s, 'admin_credentials', s.load_admin_keys({'STATION_ADMIN_KEYS': 'z' * 40}, s.load_keys(cfg))):
+            for key, member in [(None, None), ('x' * 40, None), ('a' * 32, None),
+                                ('b' * 32, 'alice'), ('b' * 32, 'forged-admin')]:
+                status, _ = get(key, member=member)
+                self.assertIn(status, (401, 403))
+            status, summary = get('z' * 40)
+            self.assertEqual(status, 200)
+            self.assertEqual(summary['schema'], 1)
+            status, keys = get('z' * 40, '/_admin/v1/keys')
+            self.assertEqual(status, 200)
+            self.assertEqual(len(keys['keys']), 2)
+            status, _ = get('z' * 40, '/_admin/v1/events?limit=0')
+            self.assertEqual(status, 400)
+            status, _ = get('z' * 40, '/_admin/v1/unknown')
+            self.assertEqual(status, 404)
+            status, _ = get('z' * 40, member='admin')
+            self.assertEqual(status, 401)
+            with patch.object(s, 'admin_credentials', {}):
+                status, _ = get('z' * 40)
+                self.assertEqual(status, 401)
+
     def test_bounded_server_rejects_excess_connections(self):
         host=s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler,max_connections=1)
         self.addCleanup(host.server_close)

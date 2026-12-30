@@ -7,6 +7,7 @@ import base64, hashlib, hmac, io, json, mimetypes, os, re, secrets, sqlite3, tem
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 def load_keys(env):
     # Only explicit namespaces. Never promote unrelated provider secrets.
@@ -28,6 +29,32 @@ def load_keys(env):
     if not result:
         raise RuntimeError('No valid station credentials')
     return result
+
+def load_admin_keys(env, business=None):
+    """Load independent read-only administrator credentials."""
+    business = business if business is not None else {}
+    result = {}
+    raw = env.get('STATION_ADMIN_KEYS', '')
+    for key in raw.split(','):
+        key = key.strip()
+        if not key:
+            continue
+        if not re.fullmatch(r'[!-~]{32,}', key) or key == env.get('GH_TOKEN'):
+            raise RuntimeError('Invalid administrator credential')
+        digest = hashlib.sha256(('Bearer ' + key).encode()).hexdigest()
+        if digest in business:
+            raise RuntimeError('Administrator and business credentials must be separate')
+        if digest in result:
+            raise RuntimeError('Duplicate administrator credential')
+        result[digest] = internal_id(digest)
+    return result
+
+def admin_identity(auth):
+    digest = hashlib.sha256(auth).hexdigest()
+    for known in admin_credentials:
+        if hmac.compare_digest(digest, known):
+            return admin_credentials[known]
+    return None
 
 def identity(auth,member):
     digest=hashlib.sha256(auth).hexdigest()
@@ -62,6 +89,7 @@ MAX_MCP_IMAGE_DIMENSION = 2400
 MAX_MCP_TILE_SIZE = 2048
 
 credentials=load_keys(os.environ)
+admin_credentials=load_admin_keys(os.environ,credentials)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
 lock = threading.Lock()
@@ -881,12 +909,89 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(120)
         super().setup()
 
+    def admin_payload(self, route, query):
+        # Management responses are deliberately allowlisted and read-only.
+        with lock, db:
+            event_count, oldest, newest = db.execute(
+                'select count(*), min(ts), max(ts) from request_events').fetchone()
+            task_rows = db.execute(
+                'select owner, created from tasks order by created desc').fetchall()
+            events = []
+            if route == 'events':
+                try:
+                    limit = int(query.get('limit', ['50'])[0])
+                except (TypeError, ValueError):
+                    raise ValueError('invalid limit')
+                check(1 <= limit <= 200, 'limit must be 1-200')
+                rows = db.execute(
+                    'select id, ts, payload from request_events order by id desc limit ?',
+                    (limit,)).fetchall()
+                allowed = {
+                    'protocol','operation','category','http_status','response_bytes',
+                    'elapsed_ms','key_id','task_id','run','task_status','submission',
+                    'dispatch','mcp_result','incomplete','level','reuse_stats_observed',
+                    'video_reuse_requested','source_run','video_reuse_count',
+                    'ocr_track_reuse_count','speech_track_reuse_count',
+                    'text_track_reuse_count','frame_extraction_count',
+                    'artifact_cache_entries','artifact_cache_bytes',
+                }
+                for row_id, ts, payload in rows:
+                    source = json.loads(payload)
+                    events.append(dict(id=row_id, ts=ts, **{
+                        key: value for key, value in source.items() if key in allowed
+                    }))
+        keys = []
+        for digest, shared in credentials.items():
+            keys.append(dict(key_id=internal_id(digest), mode='shared' if shared else 'personal'))
+        if route == 'keys':
+            return dict(schema=1, generated_at=time.time(), keys=keys)
+        if route == 'events':
+            return dict(schema=1, generated_at=time.time(), events=events)
+        if route == 'summary':
+            task_counts = {}
+            for owner, created in task_rows:
+                key_id = internal_id(owner.split(':', 1)[0])
+                item = task_counts.setdefault(key_id, dict(tasks=0, latest_created=created))
+                item['tasks'] += 1
+                item['latest_created'] = max(item['latest_created'], created)
+            return dict(
+                schema=1, generated_at=time.time(),
+                coverage=dict(event_count=event_count, oldest_event=oldest,
+                              newest_event=newest,
+                              storage='persistent' if os.getenv('STATION_DB') else 'process_memory'),
+                task_count=len(task_rows), tasks_by_key=task_counts,
+                configured_key_count=len(keys),
+            )
+        return None
+
     def do_GET(self):
-        if self.path=='/health':
+        path = urlsplit(self.path)
+        if path.path == '/health':
             mark(protocol='http',operation='health',category='health')
-        self.reply(200,{'ok':True}) if self.path=='/health' else self.reply(405)
+            return self.reply(200,{'ok':True})
+        if path.path.startswith('/_admin/'):
+            route = path.path.removeprefix('/_admin/v1/')
+            mark(protocol='http', operation='admin_'+route, category='admin_denied')
+            if len(self.headers.get_all('Authorization', [])) != 1:
+                return self.reply(401)
+            auth = self.headers.get('Authorization', '').encode()
+            admin_id = admin_identity(auth)
+            if not admin_id or self.headers.get('X-Station-User') is not None:
+                return self.reply(403 if admin_id is None and identity(auth, '') else 401)
+            if route not in ('summary', 'events', 'keys'):
+                return self.reply(404)
+            try:
+                result = self.admin_payload(route, parse_qs(path.query))
+            except (TypeError, ValueError):
+                return self.reply(400)
+            mark(category='management', admin_id=admin_id)
+            return self.reply(200, result)
+        return self.reply(405)
 
     def do_POST(self):
+        if urlsplit(self.path).path.startswith('/_admin/'):
+            mark(protocol='http', operation='admin_method_rejected', category='management')
+            return self.reply(405)
         op=self.path.removeprefix('/v1/')
         known=self.path.startswith('/v1/') and op in (*tools,'raw','whoami')
         mark(protocol='mcp' if self.path=='/mcp' else 'http',
