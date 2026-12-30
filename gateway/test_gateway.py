@@ -1,4 +1,4 @@
-import os, unittest, io, zipfile, json, socket, time, sqlite3, secrets, re
+import os, unittest, io, zipfile, json, socket, time, sqlite3, secrets, re, hashlib
 from unittest.mock import patch
 os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
@@ -693,6 +693,56 @@ class Gateway(unittest.TestCase):
         self.assertRaisesRegex(ValueError,'hourly limit',s.submit,'group:new',self.a)
         self.assertIn('task',s.submit('other',self.a))
 
+    def test_c03_quota_config_is_key_scoped_and_defaults_to_600(self):
+        business = s.load_keys({'STATION_PERSON_alice': 'a' * 32,
+                                'STATION_PERSON_bob': 'b' * 32,
+                                'STATION_GROUP_team': 'c' * 32})
+        alice = hashlib.sha256(('Bearer ' + 'a' * 32).encode()).hexdigest()
+        bob = hashlib.sha256(('Bearer ' + 'b' * 32).encode()).hexdigest()
+        team = hashlib.sha256(('Bearer ' + 'c' * 32).encode()).hexdigest()
+        quotas = s.load_quotas({'STATION_QUOTA_' + s.internal_id(alice): '7',
+                                'STATION_QUOTA_' + s.internal_id(team): '0'}, business)
+        with patch.object(s, 'quota_limits', quotas):
+            self.assertEqual(s.quota_limit(alice), 7)
+            self.assertEqual(s.quota_limit(bob), 600)
+            self.assertEqual(s.quota_limit(team + ':' + 'd' * 64), 0)
+            self.assertEqual(s.quota_limit(team + ':' + 'e' * 64), 0)
+        with self.assertRaisesRegex(RuntimeError, 'Unknown STATION_QUOTA'):
+            s.load_quotas({'STATION_QUOTA_' + 'f' * 24: '3'}, business)
+        with self.assertRaisesRegex(RuntimeError, 'integers'):
+            s.load_quotas({'STATION_QUOTA_' + s.internal_id(alice): '-1'}, business)
+        with self.assertRaisesRegex(RuntimeError, 'integers'):
+            s.load_quotas({'STATION_QUOTA_' + s.internal_id(alice): '1.5'}, business)
+
+    def test_c03_personal_keys_have_independent_rolling_hour_limits(self):
+        key_a, key_b = 'a' * 64, 'b' * 64
+        with patch.object(s, 'quota_limits', {s.internal_id(key_a): 2, s.internal_id(key_b): 1}):
+            s.submit(key_a, self.a)
+            s.submit(key_a, dict(url='https://b23.tv/other-a'))
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(key_a, dict(url='https://b23.tv/third-a'))
+            s.submit(key_b, self.a)
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(key_b, dict(url='https://b23.tv/other-b'))
+
+    def test_c03_shared_members_share_one_credential_quota(self):
+        shared = 'c' * 64
+        alice, bob = shared + ':' + '1' * 64, shared + ':' + '2' * 64
+        with patch.object(s, 'quota_limits', {s.internal_id(shared): 2}):
+            s.submit(alice, self.a)
+            s.submit(bob, dict(url='https://b23.tv/shared-b'))
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(shared + ':' + '3' * 64, dict(url='https://b23.tv/shared-c'))
+
+    def test_c03_duplicate_reuse_does_not_double_charge(self):
+        key = 'd' * 64
+        with patch.object(s, 'quota_limits', {s.internal_id(key): 1}):
+            first = s.submit(key, self.a)
+            duplicate = s.submit(key, self.a)
+            self.assertEqual(first['task'], duplicate['task'])
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.submit(key, dict(url='https://b23.tv/another'))
+
     def test_c01_personal_and_shared_identity_boundaries(self):
         cfg = {
             'STATION_PERSON_alice': 'a' * 32,
@@ -782,7 +832,11 @@ class Gateway(unittest.TestCase):
         self.assertEqual(summary['coverage']['event_count'], 1)
         self.assertEqual(summary['task_count'], 0)
         self.assertEqual(len(keys['keys']), 2)
-        self.assertTrue(all('key_id' in row and 'mode' in row for row in keys['keys']))
+        self.assertTrue(all('key_id' in row and 'mode' in row and row['hourly_task_limit'] == 600
+                            for row in keys['keys']))
+        self.assertTrue(all(item['hourly_limit'] == 600 and item['hourly_remaining'] == 600
+                            and item['hourly_used'] == 0
+                            for item in summary['tasks_by_key'].values()))
 
     def test_c02_admin_http_access_matrix_and_management_accounting(self):
         import threading

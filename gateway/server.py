@@ -49,6 +49,28 @@ def load_admin_keys(env, business=None):
         result[digest] = hashlib.sha256(digest.encode()).hexdigest()[:24]
     return result
 
+def load_quotas(env, business):
+    """Load optional per-credential rolling-hour task limits by stable key ID."""
+    ids = {internal_id(digest) for digest in business}
+    result = {}
+    for name, raw in env.items():
+        if not name.startswith('STATION_QUOTA_'):
+            continue
+        key_id = name.removeprefix('STATION_QUOTA_')
+        if not re.fullmatch(r'[0-9a-f]{24}', key_id) or key_id not in ids:
+            raise RuntimeError('Unknown STATION_QUOTA key ID')
+        if not re.fullmatch(r'\d{1,7}', raw):
+            raise RuntimeError('STATION_QUOTA values must be integers from 0 to 1000000')
+        value = int(raw)
+        if not 0 <= value <= 1_000_000:
+            raise RuntimeError('STATION_QUOTA values must be integers from 0 to 1000000')
+        result[key_id] = value
+    return result
+
+def quota_limit(owner):
+    """One quota per authenticated credential; shared labels never create quotas."""
+    return quota_limits.get(internal_id(owner.split(':', 1)[0]), 600)
+
 def admin_identity(auth):
     digest = hashlib.sha256(auth).hexdigest()
     for known in admin_credentials:
@@ -90,6 +112,7 @@ MAX_MCP_TILE_SIZE = 2048
 
 credentials=load_keys(os.environ)
 admin_credentials=load_admin_keys(os.environ,credentials)
+quota_limits=load_quotas(os.environ,credentials)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
 lock = threading.Lock()
@@ -454,7 +477,7 @@ def submit(owner,a):
             group=owner.split(':',1)[0]
             used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
                             (now-3600,group,group+':*')).fetchone()[0]
-            check(used<600,'hourly limit')
+            check(used<quota_limit(owner),'hourly limit')
             if reuse_run:
                 d['reuse_run']=reuse_run
             tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
@@ -564,7 +587,7 @@ def request_frame(owner,a):
             group=owner.split(':',1)[0]
             used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
                             (now-3600,group,group+':*')).fetchone()[0]
-            check(used<600,'hourly limit')
+            check(used<quota_limit(owner),'hourly limit')
             tid=ticket(owner,'v',str(int(now))+secrets.token_hex(8))
             db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
             db.commit()
@@ -942,18 +965,34 @@ class Handler(BaseHTTPRequestHandler):
                     }))
         keys = []
         for digest, shared in credentials.items():
-            keys.append(dict(key_id=internal_id(digest), mode='shared' if shared else 'personal'))
+            key_id = internal_id(digest)
+            keys.append(dict(key_id=key_id, mode='shared' if shared else 'personal',
+                             hourly_task_limit=quota_limits.get(key_id, 600)))
         if route == 'keys':
             return dict(schema=1, generated_at=time.time(), keys=keys)
         if route == 'events':
             return dict(schema=1, generated_at=time.time(), events=events)
         if route == 'summary':
             task_counts = {}
+            now = time.time()
+            for digest, shared in credentials.items():
+                key_id = internal_id(digest)
+                task_counts[key_id] = dict(
+                    tasks=0, latest_created=None, hourly_used=0,
+                    hourly_limit=quota_limits.get(key_id, 600),
+                    hourly_remaining=quota_limits.get(key_id, 600))
             for owner, created in task_rows:
                 key_id = internal_id(owner.split(':', 1)[0])
-                item = task_counts.setdefault(key_id, dict(tasks=0, latest_created=created))
+                item = task_counts.setdefault(key_id, dict(
+                    tasks=0, latest_created=None, hourly_used=0,
+                    hourly_limit=quota_limits.get(key_id, 600),
+                    hourly_remaining=quota_limits.get(key_id, 600)))
                 item['tasks'] += 1
-                item['latest_created'] = max(item['latest_created'], created)
+                item['latest_created'] = max(item['latest_created'] or created, created)
+                if created > now - 3600:
+                    item['hourly_used'] += 1
+            for item in task_counts.values():
+                item['hourly_remaining'] = max(0, item['hourly_limit'] - item['hourly_used'])
             return dict(
                 schema=1, generated_at=time.time(),
                 coverage=dict(event_count=event_count, oldest_event=oldest,
