@@ -506,7 +506,7 @@ def request_frame(owner,a):
         return dict(task=row[0],status=state['status'],poll_seconds=7,
                     source_task=a['task'],source_run=source_run,requested_time=requested)
     review_id=state['artifacts'].get('review')
-    if not review_id:
+    if review_id is None:
         return dict(task=row[0],status=state['status'],source_task=a['task'],
                     source_run=source_run,requested_time=requested,
                     error='single-frame review artifact is unavailable')
