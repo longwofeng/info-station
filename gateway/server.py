@@ -272,7 +272,7 @@ def workflow(d):
 def resolve(row):
     tid,owner,spec,created,run=row
     if not run:
-        path='workflows/'+workflow(json.loads(spec))+'/runs?branch=main&event=workflow_dispatch&per_page=100'
+        path='workflows/'+workflow(json.loads(spec))+'/runs?branch='+json.loads(spec).get('dispatch_ref','main')+'&event=workflow_dispatch&per_page=100'
         for page in range(1,11):
             runs=gh(path+'&page='+str(page))['workflow_runs']
             run=next((r['id'] for r in runs if r['display_title']==tid),None)
@@ -284,7 +284,8 @@ def resolve(row):
             db.execute('update tasks set run=? where id=?',(run,tid))
             db.commit()
     r=gh(f'runs/{run}')
-    check(r['display_title']==tid and r['head_branch']=='main','unexpected run')
+    expected_branch=json.loads(spec).get('dispatch_ref','main')
+    check(r['display_title']==tid and r['head_branch']==expected_branch,'unexpected run')
     state=dict(task=tid,status=r['conclusion'] or r['status'],run=run)
     if r['status']=='completed':
         artifact_rows=gh(f'runs/{run}/artifacts')['artifacts']
@@ -438,10 +439,109 @@ def catalog(z,a):
 def mime(name):
     return mimetypes.guess_type(name)[0] or 'application/octet-stream'
 
+def request_frame(owner,a):
+    check(set(a)<= {'task','time','wait'} and isinstance(a.get('task'),str),'frame requires task and time')
+    requested=a.get('time')
+    check(type(requested) in (int,float) and 0<=requested<=86400,'time must be seconds between 0 and 86400')
+    requested=round(float(requested),3)
+    wait=a.get('wait',0)
+    check(type(wait)==int and 0<=wait<=45,'wait must be 0-45 seconds')
+    with lock, db:
+        source=db.execute('select * from tasks where id=? and owner=?',(a['task'],owner)).fetchone()
+        if not source:
+            source=recover(owner,a['task'])
+    source_spec=json.loads(source[2])
+    check('images' not in source_spec and isinstance(source_spec.get('url'),str) and source_spec['url'],
+          'frame extraction requires an existing video task')
+    source_state=observed(resolve(source))
+    if source_state['status'] not in ('success',) or 'fetched-video' not in source_state.get('artifacts',{}):
+        return dict(status='source_unavailable',source_task=a['task'],
+                    source_status=source_state['status'],
+                    source_artifact_state=source_state.get('artifact_state','unknown'),
+                    message='A successful, unexpired fetched-video artifact is required; no new video download was started.')
+    source_run=source_state['run']
+    frame_spec=dict(url=source_spec['url'],level='L3',frame_only=True,frame_at=requested,
+                    reuse_run=str(source_run),source_task=a['task'],dispatch_ref='default-test')
+    spec=json.dumps(frame_spec,sort_keys=True)
+    with lock, db:
+        row=db.execute('select * from tasks where owner=? and spec=? order by created desc limit 1',
+                       (owner,spec)).fetchone()
+        if row is None:
+            now=time.time()
+            group=owner.split(':',1)[0]
+            used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
+                            (now-3600,group,group+':*')).fetchone()[0]
+            check(used<600,'hourly limit')
+            tid=ticket(owner,'v',str(int(now))+secrets.token_hex(8))
+            db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
+            db.commit()
+            row=(tid,owner,spec,now,None)
+            created=True
+        else:
+            created=False
+    if created:
+        inputs=dict(station_id=row[0],station_request=json.dumps(frame_spec),video_url=frame_spec['url'])
+        mark(level='L3',dispatch='unconfirmed',source_run=source_run,frame_extractions=1)
+        try:
+            gh('workflows/video-fetcher.yml/dispatches',dict(ref='default-test',inputs=inputs))
+            mark(dispatch='accepted')
+        except HTTPError as e:
+            if 400<=e.code<500:
+                with lock, db:
+                    db.execute('delete from tasks where id=?',(row[0],))
+                    db.commit()
+                raise
+            mark(dispatch='unknown')
+        except (OSError,ValueError):
+            mark(dispatch='unknown')
+    deadline=time.monotonic()+wait
+    while True:
+        with lock, db:
+            current=db.execute('select * from tasks where id=? and owner=?',(row[0],owner)).fetchone()
+        state=observed(resolve(current))
+        if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
+            break
+        time.sleep(min(7,max(0,deadline-time.monotonic())))
+    if 'artifacts' not in state:
+        return dict(task=row[0],status=state['status'],poll_seconds=7,
+                    source_task=a['task'],source_run=source_run,requested_time=requested)
+    review_id=state['artifacts'].get('review')
+    if not review_id:
+        return dict(task=row[0],status=state['status'],source_task=a['task'],
+                    source_run=source_run,requested_time=requested,
+                    error='single-frame review artifact is unavailable')
+    with cached_artifact(owner,state['run'],review_id) as f, zipfile.ZipFile(f) as z:
+        validate_archive(z)
+        meta_path='frames/frame.json'
+        if meta_path not in z.namelist():
+            return dict(task=row[0],status=state['status'],source_task=a['task'],
+                        source_run=source_run,requested_time=requested,
+                        error='single-frame metadata is missing')
+        meta=json.loads(z.read(meta_path))
+        if meta.get('status')=='error':
+            return dict(task=row[0],status='frame_error',source_task=a['task'],
+                        source_run=source_run,requested_time=requested,error=meta.get('error','frame extraction failed'))
+        check(abs(float(meta.get('requested_time',-1))-requested)<0.001,
+              'frame metadata does not match requested time')
+        frame_name=meta.get('frame_file')
+        check(isinstance(frame_name,str) and re.fullmatch(r'frame\.png',frame_name),
+              'invalid frame file name')
+        path='frames/'+frame_name
+        check(path in z.namelist(),'extracted frame file is missing')
+        info=z.getinfo(path)
+        check(0<info.file_size<=MAX_MCP_ORIGINAL_IMAGE_BYTES,'frame exceeds 16 MiB MCP image limit')
+        data=z.read(path)
+        check(data.startswith(b'\x89PNG\r\n\x1a\n'),'extracted frame is not a PNG')
+        return dict(task=row[0],status='success',source_task=a['task'],source_run=source_run,
+                    frame_run=state['run'],**meta,pictures=[
+                        dict(file=path,data=base64.b64encode(data).decode(),mime='image/png')])
+
 def execute(owner,op,a,raw=False):
     check(isinstance(a,dict))
     if op=='submit':
         return submit(owner,a)
+    if op=='frame':
+        return request_frame(owner,a)
     check(isinstance(a.get('task'),str))
     wait=a.get('wait',0)
     check(type(wait)==int and 0<=wait<=45)
@@ -591,6 +691,9 @@ tools={
  ,
  'image':('Read an image as a bounded MCP preview, lossless pixel tile, or original. Use preview first for large images, then tile with source-pixel x/y coordinates for details. Original is returned unchanged up to 16 MiB; larger originals remain available through HTTP raw.',
          {**asset,**props(file='string',mode='string',max_dimension='integer',x='integer',y='integer',size='integer')},['task','file'])
+,
+ 'frame':('Extract one full-resolution frame from an existing video task. time is seconds. Requires a successful, unexpired fetched-video artifact; extraction is an explicit additional Actions run and never occurs for default L1 reading. Repeat the same task/time to poll and retrieve the frame.',
+         {**task,**props(time='number')},['task','time'])
 }
 
 def blocks(result):
