@@ -90,3 +90,7 @@ def main():
 
 if __name__ == '__main__':
     main()
+
+
+# Public CLI helper name used by tests and operators.
+verify = integrity

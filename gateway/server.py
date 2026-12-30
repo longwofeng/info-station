@@ -137,8 +137,11 @@ db.execute('create unique index if not exists request_events_event_id on request
 db.execute('create table if not exists ledger_meta (key text primary key, value text not null)')
 db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('schema_version','2'))
 db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('ledger_id',uuid.uuid4().hex))
-db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('coverage_start',str(time.time())))
-db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',('coverage_reason','first_observed_start_or_empty_database'))
+existing_start=db.execute('select min(ts) from request_events').fetchone()[0]
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',
+           ('coverage_start',str(existing_start if existing_start is not None else time.time())))
+db.execute('insert or ignore into ledger_meta(key,value) values(?,?)',
+           ('coverage_reason','migrated_existing_events' if existing_start is not None else 'first_observed_start_or_empty_database'))
 db.commit()
 _ledger_write_failures=0
 LEDGER_RETENTION_DAYS=int(os.getenv('STATION_LEDGER_RETENTION_DAYS','90'))
@@ -1023,7 +1026,7 @@ class Handler(BaseHTTPRequestHandler):
                 schema=1, generated_at=time.time(),
                 coverage=dict(event_count=event_count, oldest_event=oldest,
                               newest_event=newest,
-                              storage=STORAGE_MODE, ledger_id=meta.get('ledger_id'), schema_version=int(meta.get('schema_version','1')), coverage_start=float(meta.get('coverage_start',oldest or now)), coverage_reason=meta.get('coverage_reason','unknown'), retention_days=LEDGER_RETENTION_DAYS, write_failures_since_start=_ledger_write_failures, continuity_across_restart=(STORAGE_MODE=='sqlite_file_configured_unverified')),
+                              storage=STORAGE_MODE, ledger_id=meta.get('ledger_id'), schema_version=int(meta.get('schema_version','1')), coverage_start=float(meta.get('coverage_start',oldest or now)), coverage_reason=meta.get('coverage_reason','unknown'), retention_days=LEDGER_RETENTION_DAYS, write_failures_since_start=_ledger_write_failures, continuity_across_restart=('filesystem_dependent_unverified' if STORAGE_MODE=='sqlite_file_configured_unverified' else 'not_guaranteed')),
                 task_count=len(task_rows), tasks_by_key=task_counts,
                 configured_key_count=len(keys),
             )
