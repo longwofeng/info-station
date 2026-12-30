@@ -158,10 +158,10 @@ class Gateway(unittest.TestCase):
         def upstream(path,data=None,binary=False):
             if path.startswith('workflows/'):
                 return dict(workflow_runs=[dict(id=801,display_title=task)])
-            if path.startswith('runs/'):
-                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if path.endswith('/artifacts'):
                 return dict(artifacts=[dict(name='review',id=801,expired=False)])
+            if path.startswith('runs/'):
+                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if binary:
                 return io.BytesIO(archive_bytes)
             raise AssertionError(path)
@@ -211,10 +211,10 @@ class Gateway(unittest.TestCase):
         def upstream(path,data=None,binary=False):
             if path.startswith('workflows/'):
                 return dict(workflow_runs=[dict(id=802,display_title=task)])
-            if path.startswith('runs/'):
-                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if path.endswith('/artifacts'):
                 return dict(artifacts=[dict(name='review',id=802,expired=False)])
+            if path.startswith('runs/'):
+                return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if binary:
                 return io.BytesIO(raw)
             raise AssertionError(path)
