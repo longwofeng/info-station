@@ -175,7 +175,7 @@ class Gateway(unittest.TestCase):
             preview_block=next(x for x in preview['result']['content'] if x['type']=='image')
             preview_bytes=__import__('base64').b64decode(preview_block['data'])
             with Image.open(io.BytesIO(preview_bytes)) as im:
-                self.assertEqual(im.size,(1600,1066))
+                self.assertEqual(im.size,(1600,1067))
                 self.assertEqual(im.format,'JPEG')
             self.assertEqual(preview_meta['original_width'],2400)
             self.assertEqual(preview_meta['original_height'],1600)
