@@ -564,7 +564,7 @@ def execute(owner,op,a,raw=False):
                     text_used+=len(data)
                 if i.file_size>len(data):
                     state['omitted'].append(p)
-            if p=='cover.jpg' or p.startswith('frames/') and p.endswith('.jpg'):
+            if p=='cover.jpg' or p.startswith(('frames/','enhanced/')) and mime(p) in ('image/jpeg','image/png','image/webp','image/gif','image/bmp'):
                 if (len(state['pictures'])<MAX_OVERVIEW_IMAGES and i.file_size<=2**20
                     and image_used+i.file_size<=MAX_OVERVIEW_IMAGE_BYTES):
                     data=z.read(p)
