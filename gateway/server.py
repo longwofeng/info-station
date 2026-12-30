@@ -286,7 +286,7 @@ def resolve(row):
     r=gh(f'runs/{run}')
     expected_branch=json.loads(spec).get('dispatch_ref','main')
     check(r['display_title']==tid and r['head_branch']==expected_branch,'unexpected run')
-    state=dict(task=tid,status=r['conclusion'] or r['status'],run=run)
+    state=dict(task=tid,status=r['conclusion'] or r['status'],run=run,workflow_conclusion=r.get('conclusion'))
     if r['status']=='completed':
         artifact_rows=gh(f'runs/{run}/artifacts')['artifacts']
         available={x['name']:x['id'] for x in artifact_rows
@@ -467,11 +467,11 @@ def request_frame(owner,a):
         row=db.execute('select * from tasks where owner=? and spec=? order by created desc limit 1',
                        (owner,spec)).fetchone()
         if row is None:
-            if source_state['status']!='success' or 'fetched-video' not in source_state.get('artifacts',{}):
+            if source_state.get('workflow_conclusion')!='success' or 'fetched-video' not in source_state.get('artifacts',{}):
                 return dict(status='source_unavailable',source_task=a['task'],
                             source_status=source_state['status'],
                             source_artifact_state=source_state.get('artifact_state','unknown'),
-                            message='A successful, unexpired fetched-video artifact is required; no new video download was started.')
+                            message='A successful workflow with an unexpired fetched-video artifact is required; no new video download was started.')
             now=time.time()
             group=owner.split(':',1)[0]
             used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
