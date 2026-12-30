@@ -4,6 +4,7 @@ os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
 
 class Gateway(unittest.TestCase):
+    # CI trigger: run the existing Gateway unit workflow for this B01 tree.
     def setUp(self):
         s.db.execute('delete from tasks')
         self.inputs=[]
