@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     autoDeployTrigger: "checksPass"
-    buildCommand: python -m py_compile gateway/server.py
+    buildCommand: python -m pip install -r gateway/requirements.txt && python -m py_compile gateway/server.py
     startCommand: python gateway/server.py
     healthCheckPath: /health
     envVars:
