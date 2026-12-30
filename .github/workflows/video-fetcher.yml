@@ -270,32 +270,7 @@ jobs:
         if: always()
         env:
           FRAME_ONLY: ${{ steps.resolve.outputs.frame_only }}
-        run: |
-          python - <<'PY'
-          import json, os
-          from pathlib import Path
-          root = Path('output')
-          root.mkdir(exist_ok=True)
-          frame_only = os.getenv('FRAME_ONLY') == 'true'
-          frame_ok = False
-          meta_path = root / 'frames' / 'frame.json'
-          frame_path = root / 'frames' / 'frame.png'
-          if frame_only and meta_path.is_file() and frame_path.is_file():
-              try:
-                  meta = json.loads(meta_path.read_text())
-                  frame_ok = meta.get('status') != 'error' and meta.get('frame_file') == 'frame.png'
-              except (OSError, ValueError):
-                  pass
-          video_reused = (os.getenv('REUSED') == 'true' or frame_only) and (root / 'video.mp4').is_file()
-          stats = {
-              'schema': 1,
-              'video_reused': video_reused,
-              'ocr_track_reused': os.getenv('CACHED_OCR') == 'true',
-              'speech_track_reused': os.getenv('CACHED_SPEECH') == 'true',
-              'frame_extraction_succeeded': frame_ok,
-          }
-          (root / 'reuse-stats.json').write_text(json.dumps(stats, separators=(',', ':')) + '\n')
-          PY
+        run: python core/storage/write_reuse_stats.py
       - uses: actions/upload-artifact@v4
         if: always() && (env.is_bilibili == 'true' || steps.resolve.outputs.frame_only == 'true')
         with:

@@ -10,6 +10,8 @@ on:
       - 'core/storage/reuse.py'
       - 'core/storage/reuse_tracks.py'
       - 'core/storage/reuse_frame_video.py'
+      - 'core/storage/write_reuse_stats.py'
+      - 'core/storage/test_write_reuse_stats.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,8 +26,10 @@ jobs:
           python-version: '3.12'
       - name: Install gateway dependencies
         run: python -m pip install -r gateway/requirements.txt
-      - name: Compile gateway
-        run: python -m py_compile gateway/server.py gateway/test_gateway.py
+      - name: Compile gateway and reuse telemetry helper
+        run: python -m py_compile gateway/server.py gateway/test_gateway.py core/storage/write_reuse_stats.py
+      - name: Test workflow reuse telemetry marker
+        run: python -m unittest -v core.storage.test_write_reuse_stats
       - name: Run complete gateway regression and B05 accounting tests
         working-directory: gateway
         shell: bash
