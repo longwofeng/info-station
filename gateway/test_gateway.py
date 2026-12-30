@@ -4,6 +4,7 @@ os.environ.update(STATION_KEYS='a'*32+','+'b'*32,GH_TOKEN='test')
 import server as s
 
 class Gateway(unittest.TestCase):
+# B01: validate the bounded per-owner ZIP cache through the pull-request regression workflow.
     def setUp(self):
         s.db.execute('delete from tasks')
         self.inputs=[]
