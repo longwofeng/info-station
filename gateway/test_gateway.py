@@ -256,3 +256,177 @@ class Gateway(unittest.TestCase):
             s.load_keys({'STATION_KEYS':'x'*32,'STATION_SHARED_KEYS':'x'*32})
         with self.assertRaises(RuntimeError):
             s.load_keys({'GH_TOKEN':'x'*32,'STATION_KEYS':'x'*32})
+
+    def test_terminal_state_and_immediate_retry(self):
+        original=s.gh
+        for status in ('failure','cancelled','timed_out','artifact_missing','artifact_expired'):
+            def upstream(path,data=None,binary=False):
+                result=original(path,data,binary)
+                if path.endswith('/artifacts'):
+                    return dict(artifacts=[dict(name='review',id=1,expired=True)]
+                                if status=='artifact_expired' else [])
+                if path.startswith('runs/') and not status.startswith('artifact_'):
+                    result['conclusion']=status
+                return result
+            with self.subTest(status=status),patch.object(s,'gh',upstream):
+                task=s.submit(status,self.a)['task']
+                for op in ('overview','list','read'):
+                    self.assertEqual(s.execute(status,op,dict(task=task))['status'],status)
+                retry=s.submit(status,self.a)
+                self.assertNotEqual(retry['task'],task)
+                self.assertEqual(retry['status'],'pending')
+
+    def test_concurrent_retry_reserves_once(self):
+        import threading, concurrent.futures
+        failed=s.submit('a',self.a)['task']
+        original=s.gh
+        sync=threading.Barrier(2,timeout=5)
+        def fake(path,data=None,binary=False):
+            if path=='runs/1':
+                sync.wait()
+                return dict(display_title=failed,head_branch='main',status='completed',conclusion='failure')
+            return original(path,data,binary)
+        with patch.object(s,'gh',fake),concurrent.futures.ThreadPoolExecutor(2) as pool:
+            ids=list(pool.map(lambda _:s.submit('a',self.a)['task'],range(2)))
+        self.assertEqual(ids[0],ids[1])
+        self.assertNotEqual(ids[0],failed)
+        self.assertEqual(len(self.inputs),2)
+
+    def test_real_http_overload_headers(self):
+        from http.client import HTTPResponse
+        with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler,1) as host:
+            host._request_slots.acquire()
+            client,peer=socket.socketpair()
+            with client,patch.object(s,'record') as seen:
+                host.process_request(peer,('local',0))
+                with HTTPResponse(client) as response:
+                    response.begin()
+                    self.assertEqual(response.status,503)
+                    self.assertEqual(response.getheader('Retry-After'),'3')
+                    self.assertEqual(response.getheader('Connection'),'close')
+                    self.assertEqual(response.getheader('Content-Length'),'0')
+                    self.assertEqual(response.read(),b'')
+                seen.assert_called_once()
+                self.assertEqual(seen.call_args.args[0]['category'],'connection_rejected')
+
+    def test_catalog_limits_after_mime_and_time(self):
+        tid=s.submit('a',self.a)['task']
+        with patch.object(s,'MAX_CATALOG_FILES',1):
+            for opts in [dict(type='application/json'),dict(start=2,end=4)]:
+                self.assertEqual(len(s.execute('a','list',dict(task=tid,**opts))['files']),1)
+            self.assertRaisesRegex(ValueError,'too many files',s.execute,'a','list',dict(task=tid))
+
+    def test_unicode_continuation_and_rest_bytes(self):
+        tid=s.submit('a',self.a)['task']
+        original=s.gh
+        content=('跨块测试🍉'*6).encode()
+        def upstream(path,data=None,binary=False):
+            if not binary:
+                return original(path,data)
+            buf=io.BytesIO()
+            with zipfile.ZipFile(buf,'w') as z:
+                z.writestr('example.txt',content)
+            return buf
+        with patch.object(s,'gh',upstream),patch.object(s,'MAX_READ_BYTES',7):
+            args=dict(task=tid,file='example.txt',offset=0)
+            self.assertEqual(s.execute('a','read',args)['next'],7)
+            parts=[]
+            while args['offset'] is not None:
+                result=s.rpc('a',dict(jsonrpc='2.0',id=1,method='tools/call',
+                                     params=dict(name='read',arguments=args)))['result']
+                item=json.loads(result['content'][0]['text'])
+                parts.append(item['text'])
+                self.assertTrue(item['next'] is None or item['next']>args['offset'])
+                args['offset']=item['next']
+            self.assertEqual(''.join(parts),content.decode())
+
+    def test_request_accounting_on_loopback(self):
+        from http.client import HTTPConnection
+        import threading
+        with s.lock,s.db:
+            s.db.execute('delete from request_events')
+        with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
+            threading.Thread(target=host.serve_forever,daemon=True).start()
+            def call(path,body=None,key='a'*32):
+                conn=HTTPConnection(*host.server_address,timeout=4)
+                headers={'Authorization':'Bearer '+key,'X-Station-User':'private-label'}
+                conn.request('GET' if body is None else 'POST',path,json.dumps(body) if body is not None else None,headers)
+                response=conn.getresponse()
+                data=response.read()
+                conn.close()
+                return data
+            try:
+                call('/health')
+                call('/v1/submit',self.a,'invalid')
+                call('/v1/whoami',{})
+                call('/mcp',dict(jsonrpc='2.0',method='initialize',id=1))
+                tid=json.loads(call('/v1/submit',self.a))['task']
+                call('/v1/submit',self.a)
+                for _ in range(3):
+                    call('/v1/status',dict(task=tid))
+                call('/v1/raw',dict(task=tid,file='frames/4.jpg'))
+                call('/mcp',dict(jsonrpc='2.0',method='tools/call',id=2,
+                     params=dict(name='read',arguments=dict(task=tid,file='missing.txt'))))
+                call('/v1/status',dict(task=tid),'b'*32)
+            finally:
+                host.shutdown()
+        with s.lock:
+            rows=[json.loads(x[0]) for x in s.db.execute('select payload from request_events')]
+        self.assertEqual(len(rows),12)
+        self.assertCountEqual([r['category'] for r in rows],
+            ['health','denied','management','control']+['poll']*4+['business']*4)
+        self.assertCountEqual([r['submission'] for r in rows if 'submission' in r],['new','reuse'])
+        self.assertEqual(len(self.inputs),1)
+        self.assertEqual({r['run'] for r in rows if r.get('run')},{1})
+        self.assertEqual({r['task_id'] for r in rows if 'task_id' in r},{s.internal_id(tid)})
+        self.assertEqual(len({r['key_id'] for r in rows if 'key_id' in r}),2)
+        self.assertEqual([r['response_bytes'] for r in rows if r['operation']=='raw'],[5])
+        self.assertEqual([r['http_status'] for r in rows if r.get('mcp_result')=='tool_error'],[200])
+        for secret in ('a'*32,tid,self.a['url'],'private-label','missing.txt','Bearer'):
+            self.assertNotIn(secret,json.dumps(rows))
+
+    def test_uncertain_dispatch_late_link(self):
+        original=s.gh
+        def uncertain(path,data=None,binary=False):
+            if data:
+                original(path,data)
+                raise TimeoutError
+            return original(path,data,binary)
+        first={}
+        token=s._usage.set(first)
+        try:
+            with patch.object(s,'gh',uncertain):
+                task=s.submit('a',self.a)['task']
+            later={}
+            s._usage.set(later)
+            s.execute('a','status',dict(task=task))
+        finally:
+            s._usage.reset(token)
+        self.assertEqual(first['dispatch'],'unconfirmed')
+        self.assertIsNone(first['run'])
+        self.assertEqual(first['task_id'],later['task_id'])
+        self.assertEqual(later['run'],1)
+        self.assertNotIn('submission',later)
+
+    def test_unavailable_upstream_does_not_resubmit(self):
+        task=s.submit('a',self.a)['task']
+        with patch.object(s,'gh',side_effect=TimeoutError):
+            self.assertRaises(TimeoutError,s.submit,'a',self.a)
+        self.assertEqual(s.submit('a',self.a)['task'],task)
+        self.assertEqual(len(self.inputs),1)
+
+    def test_partial_artifact_preserves_failure_and_can_be_read(self):
+        task=s.submit('a',self.a)['task']
+        original=s.gh
+        def fake(path,data=None,binary=False):
+            result=original(path,data,binary)
+            if path.endswith('/artifacts'):
+                result['artifacts']=result['artifacts'][1:]
+            elif path=='runs/1':
+                result['conclusion']='failure'
+            return result
+        with patch.object(s,'gh',fake):
+            state=s.execute('a','overview',dict(task=task))
+            self.assertEqual(state['status'],'failure')
+            self.assertEqual(state['artifact_state'],'missing')
+            self.assertTrue(s.execute('a','list',dict(task=task,artifact='fetched-video'))['files'])

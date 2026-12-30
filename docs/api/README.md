@@ -39,3 +39,10 @@ POST /v1/下列操作名，头部 Authorization: Bearer YOUR-KEY 和 Content-Typ
 - 两种模式都使用 Authorization: Bearer 密钥。共用时默认共享任务和去重记录。需要分开任务时，在 API 和 MCP 的每次请求增加 X-Station-User 请求头，使用 1–64 位英文字母、数字、点、下划线或短横线。标签由客户端自行填写，组员可以模仿，不能作为身份认证。需要独立撤销或严格区分时用个人密钥。个人模式忽略该头。
 
 [部署与密钥管理](../deployment/)
+
+## 重试与补读
+
+- pending 或 dispatch_unknown 时保留任务号，继续查询。GitHub 暂时不可用时稍后再查。请勿自动重复提交。
+- failure、cancelled、timed_out 表示工作流已经终止。artifact_missing 和 artifact_expired 表示预期素材缺失或过期。先检查剩余产物，再决定是否重新提交。此时主动重提可创建新任务并消耗额度。
+- 任务已结束且请求的产物不可用时，overview、list、read 和 raw 可返回带 status 的状态对象。检查 artifact_state 与 artifacts，raw 下载先检查响应类型。仍可显式指定可用的部分产物。
+- list 最多返回 5000 个匹配文件，先筛选再计数。MCP 读取 UTF-8 文本请始终按返回的 next 字节位置续读，遇到跨块字符时下一块起点会相应提前。HTTP API 的 Base64 分块保持原字节边界。

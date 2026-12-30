@@ -1,5 +1,6 @@
 """Info Station. Single process behind an HTTPS proxy."""
-import base64, hashlib, hmac, json, mimetypes, os, re, secrets, shutil, sqlite3, tempfile, threading, time, zipfile
+import codecs, contextvars
+import base64, hashlib, hmac, json, mimetypes, os, re, secrets, sqlite3, tempfile, threading, time, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -56,6 +57,39 @@ lock = threading.Lock()
 db = sqlite3.connect(os.getenv('STATION_DB', ':memory:'), check_same_thread=False)
 db.execute('create table if not exists tasks(id text primary key, owner text, spec text, created real, run integer)')
 url_pattern = r'https://(?:(?:www\.|m\.)?bilibili\.com/video/BV[a-zA-Z0-9]{10}/?(?:\?p=[1-9]\d{0,3})?|b23\.tv/[\w-]+|mp\.weixin\.qq\.com/s/[\w-]+)'
+
+# Request-local fields are populated only from validated operations and tasks.
+_usage = contextvars.ContextVar('usage', default=None)
+db.execute('create table if not exists request_events (id integer primary key, ts real, payload text)')
+
+def mark(**fields):
+    event = _usage.get()
+    if event is not None:
+        event.update(fields)
+
+def internal_id(value):
+    return hashlib.sha256(value.encode()).hexdigest()[:24]
+
+def record(event):
+    # Bounded recent history. Long-term retention is separate from the request path.
+    payload = json.dumps(event, separators=(',', ':'))
+    try:
+        with lock, db:
+            seq = db.execute('insert into request_events(ts,payload) values(?,?)',
+                             (event['ts'], payload)).lastrowid
+            if seq % 128 == 0:
+                db.execute('delete from request_events where id<=?', (seq-10000,))
+    except sqlite3.Error:
+        print('Station: usage storage unavailable', flush=True)
+    print('station_usage ' + payload, flush=True)
+
+def observed(state, kind=None):
+    fields = dict(task_id=internal_id(state['task']), run=state.get('run'),
+                  task_status=state['status'])
+    if kind:
+        fields['submission'] = kind
+    mark(**fields)
+    return state
 
 def gh(path, data=None, binary=False):
     req = Request('https://api.github.com/repos/longwofeng/info-station/actions/'+path,
@@ -160,6 +194,7 @@ def recover(owner,tid):
 
 def submit(owner,a):
     d=spec_for(a)
+    mark(level=d.get("level","article"))
     spec=json.dumps(d,sort_keys=True)
     now=time.time()
 
@@ -169,6 +204,7 @@ def submit(owner,a):
         db.execute('delete from tasks where created<?',(now-5*86400,))
         rows=db.execute('select * from tasks where owner=? order by created desc',(owner,)).fetchall()
 
+    previous=None
     for row in rows:
         if row[2]!=spec:
             continue
@@ -176,19 +212,20 @@ def submit(owner,a):
         # An uncertain dispatch is not permission to launch a duplicate.
         # Keep polling the same signed ticket; resolve() can discover a late run.
         if old['status']=='dispatch_unknown':
-            return old
+            return observed(old,'reuse')
         if 'artifacts' not in old or (old['status']=='success' and
             ('article-review' if 'images' in d else 'review') in old['artifacts']):
-            return old
+            return observed(old,'reuse')
+        previous=row[0]  # Terminal and unusable. A deliberate retry is a new task.
         break
 
     reuse_run=None
     if 'level' in d:
         for row in rows:
             if row[3]>now-86400 and json.loads(row[2]).get('url')==d['url']:
-                old=resolve(row)
-                if old['status']=='success' and 'fetched-video' in old.get('artifacts',{}):
-                    reuse_run=old['run']
+                candidate=old if row[0]==previous else resolve(row)
+                if candidate['status']=='success' and 'fetched-video' in candidate.get('artifacts',{}):
+                    reuse_run=candidate['run']
                     break
 
     # Recheck under the lock before reserving. This closes the race where two
@@ -196,29 +233,33 @@ def submit(owner,a):
     with lock, db:
         recent=db.execute('select * from tasks where owner=? and spec=? order by created desc',
                           (owner,spec)).fetchall()
-        if recent:
-            newest=recent[0]
-            if now-newest[3]<180:
-                return dict(task=newest[0],status='pending',poll_seconds=7)
-        group=owner.split(':',1)[0]
-        used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
-                        (now-3600,group,group+':*')).fetchone()[0]
-        check(used<30,'hourly limit')
-        if reuse_run:
-            d['reuse_run']=reuse_run
-        tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
-        inputs=dict(station_id=tid,station_request=json.dumps(d))
-        if 'level' in d:
-            inputs['video_url']=d['url']
-        db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
-        db.commit()
+        concurrent=recent[0] if recent and recent[0][0]!=previous else None
+        if not concurrent:
+            group=owner.split(':',1)[0]
+            used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
+                            (now-3600,group,group+':*')).fetchone()[0]
+            check(used<30,'hourly limit')
+            if reuse_run:
+                d['reuse_run']=reuse_run
+            tid=ticket(owner,'a' if 'images' in d else 'v',str(int(now))+secrets.token_hex(8))
+            inputs=dict(station_id=tid,station_request=json.dumps(d))
+            if 'level' in d:
+                inputs['video_url']=d['url']
+            db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
+            db.commit()
+
+    if concurrent:
+        return observed(resolve(concurrent),'reuse')
 
     # Dispatch is deliberately outside the DB lock. Persist the returned run
     # identifier under the lock after the network request completes.
+    mark(dispatch='unconfirmed')
     try:
         result=gh('workflows/'+workflow(d)+'/dispatches',dict(ref='main',inputs=inputs))
+        mark(dispatch='accepted')
     except HTTPError as e:
         if 400<=e.code<500:
+            mark(dispatch='rejected')
             with lock, db:
                 db.execute('delete from tasks where id=?',(tid,))
                 db.commit()
@@ -229,7 +270,10 @@ def submit(owner,a):
     with lock, db:
         db.execute('update tasks set run=? where id=?',(result.get('workflow_run_id'),tid))
         db.commit()
-    return dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
+    state=dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
+    observed(dict(state,run=result.get('workflow_run_id')), 'new')
+    mark(source_run=reuse_run)
+    return state
 
 def validate_archive(z):
     infos=z.infolist()
@@ -247,7 +291,7 @@ def validate_archive(z):
 
 def catalog(z,a):
     files=[i for i in z.infolist() if not i.is_dir()]
-    check(len(files)<=MAX_CATALOG_FILES,'too many files; narrow the list with type or time filters')
+    check(isinstance(a.get('type',''),str))
     if 'start' in a or 'end' in a:
         lo,hi=a.get('start',0),a.get('end',86400)
         check(type(lo)==type(hi)==int and 0<=lo<hi)
@@ -259,8 +303,9 @@ def catalog(z,a):
             if s['start']<hi and s['end']>lo:
                 names.update(os.path.basename(n) for n in [s['file'],*s['boards']])
         files=[i for i in files if os.path.basename(i.filename) in names]
-    return [dict(file=i.filename,size=i.file_size,mime=mime(i.filename)) for i in files
-            if mime(i.filename).startswith(a.get('type',''))]
+    selected=[i for i in files if mime(i.filename).startswith(a.get('type',''))]
+    check(len(selected)<=MAX_CATALOG_FILES,'too many files; narrow the list with type or time filters')
+    return [dict(file=i.filename,size=i.file_size,mime=mime(i.filename)) for i in selected]
 
 def mime(name):
     return mimetypes.guess_type(name)[0] or 'application/octet-stream'
@@ -280,13 +325,16 @@ def execute(owner,op,a,raw=False):
                 row=recover(owner,a['task'])
         # GitHub status and artifact lookups can take seconds; never hold the
         # shared SQLite lock while waiting for the upstream API.
-        state=resolve(row)
+        mark(task_id=internal_id(row[0]))
+        state=observed(resolve(row))
         if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
             break
         time.sleep(min(7,max(0,deadline-time.monotonic())))
     if op=='status' or 'artifacts' not in state:
         return state
     name=a.get('artifact','article-review' if 'images' in json.loads(row[2]) else 'review')
+    if name not in state['artifacts'] and state['status']!='success':
+        return state  # Keep terminal reason; still allow explicit reads of surviving files.
     check(name in state['artifacts'],'artifact unavailable')
     with gh('artifacts/%s/zip'%state['artifacts'][name],binary=True) as f, zipfile.ZipFile(f) as z:
         validate_archive(z)
@@ -306,6 +354,7 @@ def execute(owner,op,a,raw=False):
             return dict(file=path,offset=offset,mime=mime(path),data=base64.b64encode(data).decode(),
                         next=offset+len(data) if offset+len(data)<z.getinfo(path).file_size else None)
         check(op=='overview')
+        mark(category='business')
         state.update(text={},pictures=[],omitted=[])
         text_used=0
         image_used=0
@@ -317,7 +366,7 @@ def execute(owner,op,a,raw=False):
                 if budget>0:
                     with z.open(p) as stream:
                         data=stream.read(budget)
-                    state['text'][p]=data.decode(errors='replace')
+                    state['text'][p]=codecs.getincrementaldecoder('utf-8')('replace').decode(data,final=i.file_size==len(data))
                     text_used+=len(data)
                 if i.file_size>len(data):
                     state['omitted'].append(p)
@@ -355,7 +404,11 @@ def blocks(result):
             pictures.append(result.copy())
             del result['data']
         elif result['file'].endswith(('.md','.srt','.json','.txt')):
-            result['text']=base64.b64decode(result.pop('data')).decode(errors='replace')
+            data=base64.b64decode(result.pop('data'))
+            decoder=codecs.getincrementaldecoder('utf-8')(errors='replace')
+            result['text']=decoder.decode(data,final=result['next'] is None)
+            if result['next'] is not None:
+                result['next']-=len(decoder.getstate()[0])
     out.append(dict(type='text',text=json.dumps(result,ensure_ascii=False)))
     for p in pictures:
         out.extend([dict(type='text',text=p['file']),dict(type='image',mimeType=p['mime'],data=p['data'])])
@@ -397,6 +450,34 @@ def error(e):
     return 'upstream or storage error: '+type(e).__name__
 
 class Handler(BaseHTTPRequestHandler):
+    def handle_one_request(self):
+        started=time.monotonic()
+        event=dict(ts=time.time(),protocol='other',operation='unknown',category='unclassified',
+                   http_status=0,response_bytes=0)
+        token=_usage.set(event)
+        self.raw_requestline=b''
+        try:
+            super().handle_one_request()
+        finally:
+            _usage.reset(token)
+            if self.raw_requestline or event['http_status']:
+                event['elapsed_ms']=round((time.monotonic()-started)*1000,2)
+                record(event)
+
+    def send_response(self,code,message=None):
+        mark(http_status=int(code))
+        super().send_response(code,message)
+
+    def write_body(self,data):
+        self.wfile.write(data)
+        event=_usage.get()
+        if event is not None:
+            event['response_bytes']+=len(data)
+
+    def send_error(self,code,message=None,explain=None):
+        self.close_connection=True
+        self.reply(code)
+
     def log_message(self,*args):
         pass
 
@@ -407,7 +488,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.send_header('Content-Length',str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        self.write_body(body)
 
     def raw(self,z,path):
         check(z.getinfo(path).file_size<=MAX_RAW_BYTES,'raw file exceeds 512 MiB download limit')
@@ -418,7 +499,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Cache-Control','no-store')
         self.end_headers()
         with z.open(path) as f:
-            shutil.copyfileobj(f,self.wfile)
+            while chunk := f.read(65536):
+                self.write_body(chunk)
         return True
 
     def setup(self):
@@ -426,9 +508,15 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
 
     def do_GET(self):
+        if self.path=='/health':
+            mark(protocol='http',operation='health',category='health')
         self.reply(200,{'ok':True}) if self.path=='/health' else self.reply(405)
 
     def do_POST(self):
+        op=self.path.removeprefix('/v1/')
+        known=self.path.startswith('/v1/') and op in (*tools,'raw','whoami')
+        mark(protocol='mcp' if self.path=='/mcp' else 'http',
+             operation=op if known else 'unknown',category='denied')
         if 'Origin' in self.headers and self.headers['Origin']!=os.getenv('STATION_ORIGIN'):
             return self.reply(403)
         auth=self.headers.get('Authorization','').encode()
@@ -436,9 +524,11 @@ class Handler(BaseHTTPRequestHandler):
         owner=identity(auth,member)
         if not owner or len(self.headers.get_all('Authorization',[]))!=1 or len(self.headers.get_all('X-Station-User',[]))>1:
             return self.reply(401)
+        mark(category='invalid',key_id=internal_id(owner.split(':')[0]))
         if self.path=='/mcp' and self.headers.get('MCP-Protocol-Version','2025-03-26') not in ('2025-03-26','2025-06-18','2025-11-25'):
             return self.reply(400)
         if self.path=='/v1/whoami':
+            mark(category='management')
             shared=credentials[owner.split(':')[0]]
             self.close_connection=True
             return self.reply(200,dict(mode='shared' if shared else 'personal',member=member if shared else ''))
@@ -448,15 +538,33 @@ class Handler(BaseHTTPRequestHandler):
             b=json.loads(self.rfile.read(size))
             check(isinstance(b,dict))
             if self.path=='/mcp':
+                method=b.get('method')
+                if method in ('initialize','notifications/initialized','ping','tools/list'):
+                    mark(operation=method,category='control')
+                elif method=='tools/call' and isinstance(b.get('params'),dict) and 'id' in b:
+                    name=b['params'].get('name')
+                    if isinstance(name,str) and name in tools and b.get('jsonrpc')=='2.0':
+                        self.business(name)
                 result=rpc(owner,b)
+                if result:
+                    mark(mcp_result='rpc_error' if 'error' in result else
+                         'tool_error' if result['result'].get('isError') else 'ok')
                 return self.reply(202 if result is None else 200,result)
-            op=self.path.removeprefix('/v1/')
-            check(self.path.startswith('/v1/') and op in (*tools,'raw'))
+            check(known)
+            self.business(op)
             result=execute(owner,'read' if op=='raw' else op,b,self.raw if op=='raw' else False)
             if result is not True:
                 self.reply(200,result)
         except Exception as e:
+            if _usage.get()['http_status']:
+                mark(incomplete=True)
+                self.close_connection=True
+                return
             self.reply(400 if isinstance(e,(TypeError,ValueError)) else 502,dict(error=error(e)))
+
+    def business(self,op):
+        mark(category='poll' if op in ('status','overview') else 'business',
+             operation=op)
 
 class BoundedThreadingHTTPServer(ThreadingHTTPServer):
     """Bound concurrent request threads so slow upstream calls cannot grow without limit."""
@@ -469,11 +577,15 @@ class BoundedThreadingHTTPServer(ThreadingHTTPServer):
 
     def process_request(self, request, client_address):
         if not self._request_slots.acquire(blocking=False):
+            started=time.monotonic()
             try:
-                request.sendall(b'HTTP/1.1 503 Service Unavailable\\r\\nConnection: close\\r\\nRetry-After: 3\\r\\nContent-Length: 0\\r\\n\\r\\n')
+                request.sendall(b'HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nRetry-After: 3\r\nContent-Length: 0\r\n\r\n')
             except OSError:
                 pass
             self.shutdown_request(request)
+            record(dict(ts=time.time(),category='connection_rejected',http_status=503,
+                        elapsed_ms=round((time.monotonic()-started)*1000,2),
+                        response_bytes=0,protocol='transport',operation='reject'))
             return
         try:
             super().process_request(request, client_address)
