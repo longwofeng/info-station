@@ -236,7 +236,7 @@ class Gateway(unittest.TestCase):
         source=s.submit('a',self.a)['task']
         result=s.rpc('a',dict(jsonrpc='2.0',id=9,method='tools/call',
             params=dict(name='frame',arguments=dict(task=source,time=1.234))))
-        self.assertFalse(result['result'].get('isError'))
+        self.assertFalse(result['result'].get('isError'),result['result'])
         meta=json.loads(result['result']['content'][0]['text'])
         self.assertEqual(meta['status'],'success')
         self.assertEqual(meta['source_task'],source)
@@ -259,7 +259,7 @@ class Gateway(unittest.TestCase):
         result=s.submit('a',dict(url=self.a['url'],level='L1'))
         self.assertEqual(result['status'],'pending')
         self.assertEqual(len(self.inputs),1)
-        self.assertNotIn('frame_only',json.loads(self.inputs[0]['inputs']['station_request']))
+        self.assertNotIn('frame_only',json.loads(self.inputs[0]['station_request']))
 
     def test_frame_requires_owned_video_task_and_valid_time(self):
         source=s.submit('a',self.a)['task']
