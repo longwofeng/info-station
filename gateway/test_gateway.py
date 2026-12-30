@@ -1388,3 +1388,52 @@ class Gateway(unittest.TestCase):
                     self.assertEqual(len(self.inputs),0)
                 finally:
                     host.shutdown()
+
+    def test_d04_key_usage_periods_and_quota(self):
+        import admin_panel
+        now=1800000000.0
+        day=int(now//86400)*86400
+        db=sqlite3.connect(':memory:')
+        db.execute('create table tasks(owner text,created real)')
+        db.execute('create table request_events(ts real,payload text)')
+        db.executemany('insert into tasks values(?,?)',[('a:one',now-10),('a:two',now-20),('b',now-4000)])
+        events=[(now-10,dict(key_id='a',category='business',protocol='http',submission='new',dispatch='accepted',response_bytes=100)),(now-20,dict(key_id='a',category='poll',protocol='mcp',response_bytes=10)),(now-30,dict(key_id='b',category='business',protocol='mcp',dispatch='unknown')),(day-1,dict(key_id='b',category='business',protocol='http')),(now-5,dict(key_id='a',category='management',protocol='http'))]
+        db.executemany('insert into request_events values(?,?)',[(ts,json.dumps(e)) for ts,e in events])
+        configured={'a':dict(mode='shared',limit=3),'b':dict(mode='personal',limit=8)}
+        def query(period,coverage=day-86400):
+            return admin_panel.key_usage(db,{'period':[period]},configured,{'a':'group'},lambda x:x,now,coverage,90,0)
+        a,b=query('today')['rows']
+        self.assertEqual((a['http_requests'],a['mcp_requests'],a['new_tasks'],a['accepted_dispatches'],a['response_bytes']), (1,1,1,1,110))
+        self.assertEqual((a['hourly_used'],a['hourly_remaining'],b['hourly_used']), (2,1,0))
+        self.assertEqual(b['uncertain_dispatches'],1)
+        self.assertEqual(query('yesterday')['rows'][1]['http_requests'],1)
+        self.assertIsNone(query('30d')['rows'][1]['accepted_dispatches'])
+        self.assertEqual(query('7d')['rows'][0]['alias'],'group')
+        self.assertEqual(query('month')['period'],'month')
+        db.close()
+
+    def test_d04_usage_http_authorization(self):
+        from http.client import HTTPConnection
+        import threading
+        admin='z'*32
+        with patch.object(s,'admin_credentials',s.load_admin_keys({'STATION_ADMIN_KEYS':admin},s.credentials)):
+            with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
+                threading.Thread(target=host.serve_forever,daemon=True).start()
+                def call(path,key=None):
+                    conn=HTTPConnection(*host.server_address,timeout=4)
+                    conn.request('GET',path,headers={'Authorization':'Bearer '+key} if key else {})
+                    r=conn.getresponse()
+                    result=(r.status,r.read())
+                    conn.close()
+                    return result
+                try:
+                    self.assertEqual(call('/_admin/v1/usage')[0],401)
+                    self.assertEqual(call('/_admin/v1/usage','a'*32)[0],403)
+                    status,body=call('/_admin/v1/usage',admin)
+                    self.assertEqual(status,200)
+                    self.assertTrue(json.loads(body)['rows'])
+                    self.assertNotIn('a'*32,body.decode())
+                    self.assertEqual(call('/_admin/v1/usage?period=bad',admin)[0],400)
+                    self.assertEqual(len(self.inputs),0)
+                finally:
+                    host.shutdown()

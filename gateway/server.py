@@ -965,6 +965,13 @@ class Handler(BaseHTTPRequestHandler):
         super().setup()
 
     def admin_payload(self, route, query):
+        if route == 'usage':
+            with lock, db:
+                now=time.time()
+                meta=dict(db.execute('select key,value from ledger_meta'))
+                configured={internal_id(d):dict(mode='shared' if shared else 'personal',limit=quota_limits.get(internal_id(d),600)) for d,shared in credentials.items()}
+                aliases=admin_panel.key_aliases(os.environ, configured)
+                return admin_panel.key_usage(db,query,configured,aliases,internal_id,now,float(meta.get('coverage_start',now)),LEDGER_RETENTION_DAYS,_ledger_write_failures)
         if route == 'records':
             with lock, db:
                 return admin_panel.records(db, query, internal_id, time.time())
@@ -1067,14 +1074,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_body(body)
         if path.path.startswith('/_admin/'):
             route = path.path.removeprefix('/_admin/v1/')
-            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records') else 'unknown'), category='admin_denied')
+            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records','usage') else 'unknown'), category='admin_denied')
             if len(self.headers.get_all('Authorization', [])) != 1:
                 return self.reply(401)
             auth = self.headers.get('Authorization', '').encode()
             admin_id = admin_identity(auth)
             if not admin_id or self.headers.get('X-Station-User') is not None:
                 return self.reply(403 if admin_id is None and identity(auth, '') else 401)
-            if route not in ('summary', 'events', 'keys', 'statistics', 'records'):
+            if route not in ('summary', 'events', 'keys', 'statistics', 'records', 'usage'):
                 return self.reply(404)
             try:
                 result = self.admin_payload(route, parse_qs(path.query))
