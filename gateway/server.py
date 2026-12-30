@@ -223,6 +223,7 @@ def cached_artifact(owner, run, artifact_id):
                     pass
 
 
+# B01 cache uses a bounded temporary ZIP store and per-artifact download locks.
 def check(cond, msg='invalid arguments'):
     if not cond:
         raise ValueError(msg)
