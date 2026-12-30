@@ -30,11 +30,14 @@ POST /v1/下列操作名，头部 Authorization: Bearer YOUR-KEY 和 Content-Typ
 |list|{"task":"TASK","start":83,"end":91}|与时间范围相交的增强分段及拼图，精度按已有索引|
 |read|{"task":"TASK","file":"images.json"}|文章图文映射。按清单再读取图片文件|
 |read|{"task":"TASK","file":"enhanced/index.json","offset":0}|API 每块最多 1 MiB，按 next 字节位置继续，分别解码 Base64 后拼合。MCP 直接返回文字或完整小图|
+|image|{"task":"TASK","file":"frames/large.jpg","mode":"preview"}|MCP 图片预览，默认最长边 1600，最大 2400；预览为 JPEG 有损缩放|
+|image|{"task":"TASK","file":"frames/large.jpg","mode":"tile","x":1024,"y":0,"size":1024}|按原图像素坐标读取局部 PNG，size 128–2048；先看 preview 再按需取局部|
+|image|{"task":"TASK","file":"frames/large.jpg","mode":"original"}|MCP 原图不变返回，最多 16 MiB；更大的原图用 HTTP raw 下载|
 |raw|{"task":"TASK","artifact":"fetched-video","file":"video.mp4"}|仅 API，下载单个文件。先用 list 核对文件名|
 
 视频支持规范 BV 链接（可带 p）或 b23.tv 短链。公众号用 /s/标识 形式。增强选项见[视频手册](../usage/video.md)。artifact 默认 review 或 article-review。未完成时返回任务状态，wait 默认 0，最大 45 秒。dispatch_unknown 表示派发请求结果不确定：继续用原 task 查询，服务不会因同一请求自动重派发；请先按任务号核对工作流，切勿重复提交。GitHub Actions 的 cancelled、failure、timed_out 等结论按原状态返回；失败时仍可能存在部分素材。工作流 success 但预期 review/article-review 不存在时返回 artifact_missing；若该产物已过期则返回 artifact_expired。只有 artifact_state=available 才表示预期阅读产物可用。请求参数错误 400，密钥错误 401，来源拒绝 403，上游错误 502。
 
-同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。网关在本地 SQLite 读写期间使用短时锁；GitHub 上游状态查询、派发及产物请求均在锁外执行，避免慢请求长期阻塞其他本地任务操作。产物依原有清理策略可能提前失效。单次 GitHub 产物 ZIP 下载限 512 MiB；校验最多 10,000 个成员、单文件解压上限 1 GiB、总解压上限 2 GiB，并拒绝超过 1000:1 的超高压缩比大文件。overview 总文本最多 256 KiB、最多返回 8 张图片且图片总量不超过 4 MiB；list 最多枚举 5,000 个文件，增强索引限 4 MiB。read 仍按 1 MiB 分块并通过 next 续读；raw 单文件下载限 512 MiB。超限时缩小查询范围或使用分块读取；不改变 API/MCP 路由、工具名称及请求格式。免费实例可能休眠，请保留 task。切勿对公众开放注册。
+同一密钥、同一链接的重复提交优先复用。每个密钥每小时最多 30 个新任务，按本实例记录计算。重启后可凭新格式任务号在最近 1000 次对应工作流派发中恢复，内存去重记录和额度会重置。网关在本地 SQLite 读写期间使用短时锁；GitHub 上游状态查询、派发及产物请求均在锁外执行，避免慢请求长期阻塞其他本地任务操作。产物依原有清理策略可能提前失效。单次 GitHub 产物 ZIP 下载限 512 MiB；校验最多 10,000 个成员、单文件解压上限 1 GiB、总解压上限 2 GiB，并拒绝超过 1000:1 的超高压缩比大文件。overview 总文本最多 256 KiB、最多返回 8 张图片且图片总量不超过 4 MiB；overview 未返回的大图可用 MCP `image` 按需读取：源文件最多 32 MiB、最多 60 MP；preview 默认最长边 1600（可选 256–2400），tile 为原图像素裁切、边长 128–2048，MCP 原图直接返回上限 16 MiB。超过 MCP 原图上限时通过 HTTP `raw` 获取，raw 单文件下载限 512 MiB。preview 使用 JPEG 有损缩放，tile 使用 PNG；原图模式不改写原始字节。list 最多枚举 5,000 个文件，增强索引限 4 MiB。read 仍按 1 MiB 分块并通过 next 续读；不改变 API/MCP 路由、工具名称及请求格式。免费实例可能休眠，请保留 task。切勿对公众开放注册。
 
 - 两种模式都使用 Authorization: Bearer 密钥。共用时默认共享任务和去重记录。需要分开任务时，在 API 和 MCP 的每次请求增加 X-Station-User 请求头，使用 1–64 位英文字母、数字、点、下划线或短横线。标签由客户端自行填写，组员可以模仿，不能作为身份认证。需要独立撤销或严格区分时用个人密钥。个人模式忽略该头。
 
