@@ -36,6 +36,8 @@ class Gateway(unittest.TestCase):
         p=patch.object(s,'gh',fake)
         p.start()
         self.addCleanup(p.stop)
+        with s._reuse_stats_lock:
+            s._reuse_stats_seen.clear()
         self.a=dict(url='https://b23.tv/3J33Pxk')
 
         with s._artifact_cache_lock:
@@ -156,6 +158,60 @@ class Gateway(unittest.TestCase):
                     self.assertEqual(stream.read(),raw)
         self.assertEqual(len(calls),2)
         self.assertEqual(len(s._artifact_cache),0)
+
+    def test_artifact_cache_usage_counts_download_bytes_hits_and_occupancy(self):
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('one.txt',b'payload')
+        raw=payload.getvalue()
+        event={}
+        token=s._usage.set(event)
+        try:
+            for _ in range(2):
+                with s.cached_artifact('owner-a',128,11) as stream:
+                    self.assertEqual(stream.read(),raw)
+        finally:
+            s._usage.reset(token)
+        self.assertEqual(event['artifact_cache_misses'],1)
+        self.assertEqual(event['artifact_cache_hits'],1)
+        self.assertEqual(event['artifact_zip_downloads'],1)
+        self.assertEqual(event['artifact_zip_download_bytes'],len(raw))
+        self.assertEqual(event['artifact_cache_entries'],1)
+        self.assertEqual(event['artifact_cache_bytes'],len(raw))
+
+    def test_confirmed_reuse_stats_are_counted_once_per_owner_and_run(self):
+        payload=io.BytesIO()
+        marker=dict(schema=1,video_reused=True,ocr_track_reused=True,
+                    speech_track_reused=False,frame_extraction_succeeded=True)
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('reuse-stats.json',json.dumps(marker))
+        payload.seek(0)
+        with zipfile.ZipFile(payload) as archive:
+            first={}
+            token=s._usage.set(first)
+            try:
+                s.observe_reuse_stats('owner-a',901,archive)
+            finally:
+                s._usage.reset(token)
+            second={}
+            token=s._usage.set(second)
+            try:
+                s.observe_reuse_stats('owner-a',901,archive)
+            finally:
+                s._usage.reset(token)
+            other_owner={}
+            token=s._usage.set(other_owner)
+            try:
+                s.observe_reuse_stats('owner-b',901,archive)
+            finally:
+                s._usage.reset(token)
+        self.assertEqual(first['video_reuse_count'],1)
+        self.assertEqual(first['text_track_reuse_count'],1)
+        self.assertEqual(first['ocr_track_reuse_count'],1)
+        self.assertEqual(first['speech_track_reuse_count'],0)
+        self.assertEqual(first['frame_extraction_count'],1)
+        self.assertNotIn('reuse_stats_observed',second)
+        self.assertEqual(other_owner['video_reuse_count'],1)
 
     def test_flow(self):
         t=s.submit('a',self.a)['task']

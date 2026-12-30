@@ -82,11 +82,46 @@ _artifact_cache = OrderedDict()  # (owner, run, artifact_id) -> (path, size)
 _artifact_cache_bytes = 0
 _artifact_cache_lock = threading.RLock()
 _artifact_download_locks = {}
+_reuse_stats_seen = set()
+_reuse_stats_lock = threading.Lock()
 
 def mark(**fields):
     event = _usage.get()
     if event is not None:
         event.update(fields)
+
+def increment(field, amount=1):
+    event = _usage.get()
+    if event is not None and amount:
+        event[field] = event.get(field, 0) + amount
+
+def cache_snapshot():
+    with _artifact_cache_lock:
+        entries = len(_artifact_cache)
+        size = _artifact_cache_bytes
+    mark(artifact_cache_entries=entries, artifact_cache_bytes=size)
+
+def observe_reuse_stats(owner, run, archive):
+    """Count confirmed workflow reuse once, from its immutable artifact marker."""
+    try:
+        marker = json.loads(archive.read('reuse-stats.json'))
+    except (KeyError, ValueError, TypeError):
+        return
+    fields = ('video_reused', 'ocr_track_reused', 'speech_track_reused',
+              'frame_extraction_succeeded')
+    if marker.get('schema') != 1 or any(type(marker.get(k)) is not bool for k in fields):
+        return
+    key = (owner, str(run))
+    with _reuse_stats_lock:
+        if key in _reuse_stats_seen:
+            return
+        _reuse_stats_seen.add(key)
+    mark(reuse_stats_observed=1,
+         video_reuse_count=int(marker['video_reused']),
+         ocr_track_reuse_count=int(marker['ocr_track_reused']),
+         speech_track_reuse_count=int(marker['speech_track_reused']),
+         text_track_reuse_count=int(marker['ocr_track_reused']) + int(marker['speech_track_reused']),
+         frame_extraction_count=int(marker['frame_extraction_succeeded']))
 
 def internal_id(value):
     return hashlib.sha256(value.encode()).hexdigest()[:24]
@@ -147,9 +182,11 @@ def cached_artifact(owner, run, artifact_id):
             _artifact_cache.move_to_end(key)
             stream = open(entry[0], 'rb')
             cached = True
+            increment('artifact_cache_hits')
             path = None
             gate = None
         else:
+            increment('artifact_cache_misses')
             if entry:
                 _artifact_cache_bytes -= entry[1]
                 _artifact_cache.pop(key, None)
@@ -172,6 +209,7 @@ def cached_artifact(owner, run, artifact_id):
                         _artifact_cache.move_to_end(key)
                         stream = open(entry[0], 'rb')
                         cached = True
+                        increment('artifact_cache_coalesced_hits')
                     else:
                         if entry:
                             _artifact_cache_bytes -= entry[1]
@@ -197,6 +235,8 @@ def cached_artifact(owner, run, artifact_id):
                                         raise ValueError('artifact archive exceeds 512 MiB limit')
                                     target.write(chunk)
                         size = os.path.getsize(path)
+                        increment('artifact_zip_downloads')
+                        increment('artifact_zip_download_bytes', size)
                         # Do not cache malformed or structurally unsafe ZIP archives.
                         with zipfile.ZipFile(path) as archive:
                             validate_archive(archive)
@@ -231,6 +271,7 @@ def cached_artifact(owner, run, artifact_id):
                     if slot[1] == 0:
                         _artifact_download_locks.pop(key, None)
 
+    cache_snapshot()
     try:
         yield stream
     finally:
@@ -419,7 +460,8 @@ def submit(owner,a):
         db.commit()
     state=dict(task=tid,status='pending',poll_seconds=7,reuse_run=d.get('reuse_run'))
     observed(dict(state,run=result.get('workflow_run_id')), 'new')
-    mark(source_run=reuse_run)
+    if reuse_run:
+        mark(video_reuse_requested=1, source_run=reuse_run)
     return state
 
 def validate_archive(z):
@@ -504,10 +546,11 @@ def request_frame(owner,a):
             created=False
     if created:
         inputs=dict(station_id=row[0],station_request=json.dumps(frame_spec),video_url=frame_spec['url'])
-        mark(level='L3',dispatch='unconfirmed',source_run=source_run,frame_extractions=1)
+        mark(level='L3',dispatch='unconfirmed',source_run=source_run,
+             frame_extraction_requested=1,video_reuse_requested=1)
         try:
             gh('workflows/video-fetcher.yml/dispatches',dict(ref='default-test',inputs=inputs))
-            mark(dispatch='accepted')
+            mark(dispatch='accepted',frame_dispatches=1)
         except HTTPError as e:
             if 400<=e.code<500:
                 with lock, db:
@@ -534,6 +577,7 @@ def request_frame(owner,a):
                     source_run=source_run,requested_time=requested,
                     error='single-frame review artifact is unavailable')
     with cached_artifact(owner,state['run'],review_id) as f, zipfile.ZipFile(f) as z:
+        observe_reuse_stats(owner, state['run'], z)
         validate_archive(z)
         meta_path='frames/frame.json'
         if meta_path not in z.namelist():
@@ -594,6 +638,7 @@ def execute(owner,op,a,raw=False):
         return state  # Keep terminal reason; still allow explicit reads of surviving files.
     check(name in state['artifacts'],'artifact unavailable')
     with cached_artifact(owner, state['run'], state['artifacts'][name]) as f, zipfile.ZipFile(f) as z:
+        observe_reuse_stats(owner, state['run'], z)
         validate_archive(z)
         if op=='list':
             return dict(files=catalog(z,a))
