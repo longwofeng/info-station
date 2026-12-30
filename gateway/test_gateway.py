@@ -24,7 +24,7 @@ class Gateway(unittest.TestCase):
             buf=io.BytesIO()
             with zipfile.ZipFile(buf,'w') as z:
                 z.writestr('frames/4.jpg',b'image')
-                z.writestr('frames/frame.png',b'\\x89PNG\\r\\n\\x1a\\nframe')
+                z.writestr('frames/frame.png',b'\x89PNG\r\n\x1a\nframe')
                 z.writestr('frames/frame.json',json.dumps(dict(requested_time=1.234,actual_time=1.24,
                     source_width=1920,source_height=1080,width=1920,height=1080,
                     frame_file='frame.png',mime='image/png',lossy=False,extraction='ffmpeg-source-frame')))
