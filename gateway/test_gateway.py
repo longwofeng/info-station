@@ -263,6 +263,25 @@ class Gateway(unittest.TestCase):
         self.assertEqual(request['source_task'],source)
         self.assertEqual(request['frame_at'],1.234)
         self.assertEqual(self.binary_downloads,1)
+        second=s.rpc('a',dict(jsonrpc='2.0',id=10,method='tools/call',
+            params=dict(name='frame',arguments=dict(task=source,time=1.234))))
+        second_meta=json.loads(second['result']['content'][0]['text'])
+        self.assertEqual(second_meta['task'],meta['task'])
+        self.assertEqual(len(self.inputs),2,'same source/time must reuse the frame task')
+        self.assertEqual(self.binary_downloads,1,'cached frame review ZIP must be reused')
+
+    def test_frame_requires_unexpired_fetched_video_without_redownloading(self):
+        source=s.submit('a',self.a)['task']
+        original_gh=s.gh
+        def expired_source(path,data=None,binary=False):
+            if path=='runs/1/artifacts':
+                return dict(artifacts=[dict(name='review',id=1,expired=False)])
+            return original_gh(path,data,binary)
+        with patch.object(s,'gh',expired_source):
+            result=s.execute('a','frame',dict(task=source,time=2))
+        self.assertEqual(result['status'],'source_unavailable')
+        self.assertIn('no new video download',result['message'])
+        self.assertEqual(len(self.inputs),1)
 
     def test_default_l1_does_not_dispatch_frame_extraction(self):
         result=s.submit('a',dict(url=self.a['url'],level='L1'))
