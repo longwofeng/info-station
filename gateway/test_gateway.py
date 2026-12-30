@@ -156,6 +156,8 @@ class Gateway(unittest.TestCase):
         archive_bytes=archive.getvalue()
         task=s.submit('a',self.a)['task']
         def upstream(path,data=None,binary=False):
+            if path.startswith('workflows/'):
+                return dict(workflow_runs=[dict(id=801,display_title=task)])
             if path.startswith('runs/'):
                 return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if path.endswith('/artifacts'):
@@ -207,6 +209,8 @@ class Gateway(unittest.TestCase):
         raw=archive.getvalue()
         task=s.submit('a',self.a)['task']
         def upstream(path,data=None,binary=False):
+            if path.startswith('workflows/'):
+                return dict(workflow_runs=[dict(id=802,display_title=task)])
             if path.startswith('runs/'):
                 return dict(display_title=task,head_branch='main',status='completed',conclusion='success')
             if path.endswith('/artifacts'):
