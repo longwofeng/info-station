@@ -178,6 +178,10 @@ def cached_artifact(owner, run, artifact_id):
                     try:
                         with os.fdopen(fd, 'wb') as target:
                             with gh('artifacts/%s/zip' % artifact_id, binary=True) as source:
+                                # gh() normally returns a rewound stream; normalize the
+                                # file-like contract for adapters and test doubles too.
+                                if hasattr(source, 'seek'):
+                                    source.seek(0)
                                 total = 0
                                 while True:
                                     chunk = source.read(1024 * 1024)
