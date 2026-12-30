@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install gateway runtime dependencies
+        run: python -m pip install -r gateway/requirements.txt
       - name: Compile gateway
         run: python -m py_compile gateway/server.py gateway/test_gateway.py
       - name: Run complete gateway regression
