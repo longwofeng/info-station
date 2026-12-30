@@ -1,0 +1,156 @@
+name: P1-B06 real-video end-to-end integration
+run-name: P1-B06 same-video source reuse and frame integration
+on:
+  push:
+    branches: [default-test]
+    paths:
+      - '.github/workflows/p1-b06-validation.yml'
+      - 'development/tools/p1_b06_live_check.py'
+      - 'gateway/server.py'
+      - 'core/storage/reuse_frame_video.py'
+      - 'core/storage/write_reuse_stats.py'
+      - 'modules/video/reading/extract_frame.py'
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful main-branch Video Fetcher run with unexpired artifacts
+        required: true
+        type: string
+        default: '52752725932'
+      frame_time:
+        description: Source-video timestamp in seconds
+        required: true
+        type: number
+        default: 83.42
+permissions:
+  contents: read
+  actions: write
+jobs:
+  same-video-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: ${{ inputs.source_run || '52752725932' }}
+      FRAME_TIME: ${{ inputs.frame_time || 83.42 }}
+      VIDEO_URL: https://www.bilibili.com/video/BV1fxni6XEwD
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: default-test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install FFmpeg and gateway image dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r gateway/requirements.txt
+      - name: Verify existing real source run and download its review Artifact
+        run: |
+          mkdir -p b06
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > b06/source-run.json
+          python - <<'PY'
+          import json, os
+          d=json.load(open('b06/source-run.json'))
+          assert d.get('head_branch') == 'main', d.get('head_branch')
+          assert d.get('path') == '.github/workflows/video-fetcher.yml', d.get('path')
+          assert d.get('event') == 'workflow_dispatch', d.get('event')
+          assert d.get('conclusion') == 'success', d.get('conclusion')
+          PY
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN/artifacts" > b06/source-artifacts.json
+          REVIEW_ID=$(python - <<'PY'
+          import json
+          d=json.load(open('b06/source-artifacts.json'))
+          xs=[x for x in d['artifacts'] if x['name']=='review' and not x['expired']]
+          assert len(xs)==1, [(x['name'],x['id'],x['expired']) for x in d['artifacts']]
+          print(xs[0]['id'])
+          PY
+          )
+          echo "REVIEW_ARTIFACT=$REVIEW_ID" >> "$GITHUB_ENV"
+          gh api -H "Accept: application/vnd.github+json" "repos/$GH_REPO/actions/artifacts/$REVIEW_ID/zip" > b06/source-review.zip
+          test -s b06/source-review.zip
+          unzip -q b06/source-review.zip -d b06/source-review
+      - name: Dispatch one real frame-only workflow against the exact source run
+        id: frame
+        shell: bash
+        run: |
+          set -euo pipefail
+          STATION_ID="p1-b06-frame-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          REQUEST=$(python - <<'PY'
+          import json, os
+          print(json.dumps({
+            'url': os.environ['VIDEO_URL'],
+            'level': 'L3',
+            'reuse_run': os.environ['SOURCE_RUN'],
+            'frame_only': True,
+            'frame_at': float(os.environ['FRAME_TIME']),
+          }, separators=(',', ':')))
+          PY
+          )
+          echo "station_id=$STATION_ID" >> "$GITHUB_OUTPUT"
+          gh workflow run .github/workflows/video-fetcher.yml --ref default-test \
+            --field "station_id=$STATION_ID" \
+            --field "station_request=$REQUEST" \
+            --field "video_url=$VIDEO_URL" \
+            --field grid=off --field fps=1 --field start=0 --field seconds=30 \
+            --field ocr=false --field speech=false
+          FRAME_RUN=""
+          for attempt in $(seq 1 150); do
+            FRAME_RUN=$(gh run list --workflow video-fetcher.yml --branch default-test --event workflow_dispatch \
+              --json databaseId,displayTitle,status,headBranch --limit 50 \
+              --jq ".[] | select(.displayTitle == \"$STATION_ID\") | .databaseId" | head -n 1)
+            if [[ -n "$FRAME_RUN" ]]; then break; fi
+            sleep 8
+          done
+          test -n "$FRAME_RUN"
+          echo "frame_run=$FRAME_RUN" >> "$GITHUB_OUTPUT"
+          echo "B06 frame run: $FRAME_RUN"
+          for attempt in $(seq 1 150); do
+            STATE=$(gh run view "$FRAME_RUN" --json status,conclusion --jq '[.status,.conclusion] | @tsv')
+            STATUS=${STATE%%$'\t'*}
+            CONCLUSION=${STATE#*$'\t'}
+            if [[ "$STATUS" == completed ]]; then
+              test "$CONCLUSION" = success
+              break
+            fi
+            sleep 8
+          done
+          test "$STATUS" = completed
+          test "$CONCLUSION" = success
+          gh run view "$FRAME_RUN" --json status,conclusion,headBranch,event,workflowName,displayTitle,url > b06/frame-run.json
+          python - <<'PY'
+          import json
+          d=json.load(open('b06/frame-run.json'))
+          assert d['headBranch']=='default-test', d
+          assert d['event']=='workflow_dispatch', d
+          assert d['conclusion']=='success', d
+          PY
+          gh run view "$FRAME_RUN" --log > b06/frame-run.log
+          grep -F "Restored exact fetched-video artifact from source run $SOURCE_RUN" b06/frame-run.log
+          gh run download "$FRAME_RUN" --name review --dir b06/frame-review
+      - name: Exercise actual gateway overview, list, read, image, raw and cache behavior
+        env:
+          GH_TOKEN: b06-non-secret-integration-token
+        run: |
+          python development/tools/p1_b06_live_check.py \
+            --review-zip b06/source-review.zip \
+            --frame-dir b06/frame-review \
+            --source-run "$SOURCE_RUN" \
+            --review-artifact "$REVIEW_ARTIFACT" \
+            --frame-run "${{ steps.frame.outputs.frame_run }}" \
+            --frame-time "$FRAME_TIME" \
+            --output b06/p1-b06-report.json
+      - name: Upload B06 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-b06-real-video-evidence
+          path: |
+            b06/p1-b06-report.json
+            b06/frame-run.json
+            b06/frame-run.log
+            b06/source-run.json
+          if-no-files-found: warn
+          retention-days: 3
