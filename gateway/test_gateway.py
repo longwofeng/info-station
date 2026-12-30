@@ -274,6 +274,11 @@ class Gateway(unittest.TestCase):
         self.assertEqual(second_meta['task'],meta['task'])
         self.assertEqual(len(self.inputs),2,'same source/time must reuse the frame task')
         self.assertEqual(self.binary_downloads,1,'cached frame review ZIP must be reused after source expiry')
+        with patch.object(s,'gh',source_expired),patch.object(s,'MAX_MCP_ORIGINAL_IMAGE_BYTES',1):
+            large=s.execute('a','frame',dict(task=source,time=1.234))
+        self.assertEqual(large['image_available_via'],'raw')
+        self.assertEqual(large['frame_path'],'frames/frame.png')
+        self.assertNotIn('pictures',large)
 
     def test_frame_requires_unexpired_fetched_video_without_redownloading(self):
         source=s.submit('a',self.a)['task']
