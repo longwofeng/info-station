@@ -271,20 +271,38 @@ def workflow(d):
 
 def resolve(row):
     tid,owner,spec,created,run=row
+    task_spec=json.loads(spec)
+    recovered=bool(task_spec.pop('_recovered',False))
+    run_info=None
     if not run:
-        path='workflows/'+workflow(json.loads(spec))+'/runs?branch='+json.loads(spec).get('dispatch_ref','main')+'&event=workflow_dispatch&per_page=100'
+        base='workflows/'+workflow(task_spec)+'/runs?event=workflow_dispatch&per_page=100'
+        if not recovered:
+            base='workflows/'+workflow(task_spec)+'/runs?branch='+task_spec.get('dispatch_ref','main')+'&event=workflow_dispatch&per_page=100'
         for page in range(1,11):
-            runs=gh(path+'&page='+str(page))['workflow_runs']
-            run=next((r['id'] for r in runs if r['display_title']==tid),None)
-            if run or len(runs)<100:
+            runs=gh(base+'&page='+str(page))['workflow_runs']
+            match=next((item for item in runs if item['display_title']==tid),None)
+            if match:
+                run=match['id']
+                break
+            if len(runs)<100:
                 break
         if not run:
             return dict(task=tid,status='pending' if time.time()-created<180 else 'dispatch_unknown')
+        if recovered:
+            run_info=gh(f'runs/{run}')
+            expected_path='.github/workflows/'+workflow(task_spec)
+            check(run_info.get('display_title')==tid and
+                  run_info.get('path')==expected_path and
+                  run_info.get('head_branch') in ('main','default-test'),
+                  'recovered task does not match a trusted workflow run')
+            task_spec['dispatch_ref']=run_info['head_branch']
+            spec=json.dumps(task_spec,sort_keys=True)
         with lock, db:
-            db.execute('update tasks set run=? where id=?',(run,tid))
+            db.execute('update tasks set run=?,spec=? where id=? and owner=?',
+                       (run,spec,tid,owner))
             db.commit()
-    r=gh(f'runs/{run}')
-    expected_branch=json.loads(spec).get('dispatch_ref','main')
+    r=run_info or gh(f'runs/{run}')
+    expected_branch=task_spec.get('dispatch_ref','main')
     check(r['display_title']==tid and r['head_branch']==expected_branch,'unexpected run')
     state=dict(task=tid,status=r['conclusion'] or r['status'],run=run,workflow_conclusion=r.get('conclusion'))
     if r['status']=='completed':
@@ -315,8 +333,8 @@ def recover(owner,tid):
     check(match and hmac.compare_digest(ticket(owner,*match.groups()),tid),'unknown task')
     created=int(match[2][:10])
     check(time.time()-created<5*86400,'expired task')
-    spec={'url':'','images':True} if match[1]=='a' else {'url':''}
-    row=(tid,owner,json.dumps(spec),created,None)
+    spec={'url':'','images':True,'_recovered':True} if match[1]=='a' else {'url':'','_recovered':True}
+    row=(tid,owner,json.dumps(spec,sort_keys=True),created,None)
     db.execute('insert into tasks values(?,?,?,?,?)',row)
     db.commit()
     return row
