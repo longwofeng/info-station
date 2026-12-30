@@ -53,7 +53,10 @@ class Gateway(unittest.TestCase):
         old_db=s.db
         new_db=sqlite3.connect(':memory:',check_same_thread=False)
         new_db.execute('create table tasks(id text primary key, owner text, spec text, created real, run integer)')
-        new_db.execute('create table request_events (id integer primary key, ts real, payload text)')
+        new_db.execute('create table request_events (id integer primary key, ts real, payload text, event_id text)')
+        new_db.execute('create unique index request_events_event_id on request_events(event_id) where event_id is not null')
+        new_db.execute('create table ledger_meta (key text primary key, value text not null)')
+        new_db.executemany('insert into ledger_meta(key,value) values(?,?)', [('schema_version','2'),('ledger_id','test-ledger'),('coverage_start',str(time.time())),('coverage_reason','test_restart')])
         new_db.commit()
         s.db=new_db
         with s._artifact_cache_lock:
@@ -940,6 +943,62 @@ class Gateway(unittest.TestCase):
         self.assertTrue(all(item['hourly_limit'] == 600 and item['hourly_remaining'] == 600
                             and item['hourly_used'] == 0
                             for item in summary['tasks_by_key'].values()))
+
+    def test_c04_request_event_identity_is_idempotent_and_secret_safe(self):
+        event = dict(event_id='fixed-event-id', ts=time.time(), protocol='mcp',
+                     operation='tools/call', category='business', key_id='stable-key-id',
+                     response_bytes=123, artifact_zip_download_bytes=456)
+        before = s.db.execute('select count(*) from request_events').fetchone()[0]
+        s.record(event)
+        s.record(event)
+        after = s.db.execute('select count(*) from request_events').fetchone()[0]
+        self.assertEqual(after - before, 1)
+        row = s.db.execute('select event_id,payload from request_events where event_id=?',
+                           ('fixed-event-id',)).fetchone()
+        self.assertEqual(row[0], 'fixed-event-id')
+        self.assertEqual(json.loads(row[1])['artifact_zip_download_bytes'], 456)
+
+    def test_c04_file_sqlite_survives_close_and_reopen(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'station.sqlite')
+            first = sqlite3.connect(path)
+            first.execute('create table tasks(id text primary key, owner text, spec text, created real, run integer)')
+            first.execute('create table request_events(id integer primary key, ts real, payload text, event_id text)')
+            first.execute('create unique index request_events_event_id on request_events(event_id) where event_id is not null')
+            first.execute('create table ledger_meta(key text primary key, value text not null)')
+            first.execute("insert into ledger_meta values('ledger_id','stable-ledger')")
+            first.execute("insert into ledger_meta values('schema_version','2')")
+            first.execute("insert into ledger_meta values('coverage_start','123.0')")
+            first.execute("insert into ledger_meta values('coverage_reason','test')")
+            first.execute("insert into request_events(event_id,ts,payload) values('event-1',123,'{}')")
+            first.commit()
+            first.close()
+            reopened = sqlite3.connect(path)
+            self.assertEqual(reopened.execute('select ledger_id from ledger_meta').fetchone()[0], 'stable-ledger')
+            self.assertEqual(reopened.execute('select count(*) from request_events').fetchone()[0], 1)
+            reopened.close()
+
+    def test_c04_backup_verify_restore_round_trip_and_no_overwrite(self):
+        import tempfile
+        import ledger_backup
+        with tempfile.TemporaryDirectory() as folder:
+            source = os.path.join(folder, 'source.sqlite')
+            backup = os.path.join(folder, 'backup.sqlite')
+            restored = os.path.join(folder, 'restored.sqlite')
+            con = sqlite3.connect(source)
+            con.execute('create table tasks(id text primary key, owner text, spec text, created real, run integer)')
+            con.execute('create table request_events(id integer primary key, ts real, payload text, event_id text)')
+            con.execute('create table ledger_meta(key text primary key, value text not null)')
+            con.executemany('insert into ledger_meta values(?,?)', [('ledger_id','ledger-x'),('schema_version','2')])
+            con.execute("insert into request_events(ts,payload,event_id) values(1,'{}','event-x')")
+            con.commit()
+            con.close()
+            self.assertEqual(ledger_backup.backup(source, backup)['event_count'], 1)
+            self.assertEqual(ledger_backup.verify(backup)['ledger_id'], 'ledger-x')
+            self.assertEqual(ledger_backup.restore(backup, restored)['event_count'], 1)
+            with self.assertRaises(FileExistsError):
+                ledger_backup.restore(backup, restored)
 
     def test_c02_admin_http_access_matrix_and_management_accounting(self):
         import threading
