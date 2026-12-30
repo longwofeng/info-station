@@ -734,6 +734,42 @@ class Gateway(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'hourly limit'):
                 s.submit(shared + ':' + '3' * 64, dict(url='https://b23.tv/shared-c'))
 
+    def test_c03_frame_dispatch_uses_the_same_key_quota(self):
+        key = 'e' * 64
+        source = s.submit(key, self.a)
+        with s.lock, s.db:
+            s.db.execute('update tasks set created=? where id=?',
+                         (time.time() - 3601, source['task']))
+        with patch.object(s, 'quota_limits', {s.internal_id(key): 1}):
+            first = s.request_frame(key, dict(task=source['task'], time=10))
+            self.assertEqual(first['status'], 'pending')
+            with self.assertRaisesRegex(ValueError, 'hourly limit'):
+                s.request_frame(key, dict(task=source['task'], time=20))
+        self.assertEqual(len(self.inputs), 2)  # source + one frame-only dispatch
+
+    def test_c03_concurrent_distinct_submissions_cannot_overspend_key_quota(self):
+        import concurrent.futures
+        key = 'f' * 64
+        with patch.object(s, 'quota_limits', {s.internal_id(key): 1}):
+            requests = [dict(url='https://b23.tv/concurrent-a'),
+                        dict(url='https://b23.tv/concurrent-b')]
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                results = list(pool.map(
+                    lambda request: self._quota_attempt(key, request), requests))
+        self.assertEqual(results.count('accepted'), 1)
+        self.assertEqual(results.count('limited'), 1)
+        self.assertEqual(len(self.inputs), 1)
+
+    @staticmethod
+    def _quota_attempt(owner, request):
+        try:
+            s.submit(owner, request)
+            return 'accepted'
+        except ValueError as exc:
+            if 'hourly limit' in str(exc):
+                return 'limited'
+            raise
+
     def test_c03_duplicate_reuse_does_not_double_charge(self):
         key = 'd' * 64
         with patch.object(s, 'quota_limits', {s.internal_id(key): 1}):
