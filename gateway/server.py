@@ -141,89 +141,99 @@ def cached_artifact(owner, run, artifact_id):
         if entry and os.path.isfile(entry[0]):
             _artifact_cache.move_to_end(key)
             stream = open(entry[0], 'rb')
+            cached = True
+            path = None
             gate = None
         else:
             if entry:
                 _artifact_cache_bytes -= entry[1]
                 _artifact_cache.pop(key, None)
-            gate = _artifact_download_locks.setdefault(key, threading.Lock())
+            slot = _artifact_download_locks.get(key)
+            if slot is None:
+                slot = [threading.Lock(), 0]
+                _artifact_download_locks[key] = slot
+            slot[1] += 1
+            gate = slot[0]
             stream = None
-    if stream is not None:
+            cached = False
+            path = None
+
+    if stream is None:
         try:
-            yield stream
+            with gate:
+                with _artifact_cache_lock:
+                    entry = _artifact_cache.get(key)
+                    if entry and os.path.isfile(entry[0]):
+                        _artifact_cache.move_to_end(key)
+                        stream = open(entry[0], 'rb')
+                        cached = True
+                    else:
+                        if entry:
+                            _artifact_cache_bytes -= entry[1]
+                            _artifact_cache.pop(key, None)
+                        stream = None
+
+                if stream is None:
+                    fd, path = tempfile.mkstemp(prefix='artifact-', suffix='.zip', dir=_ARTIFACT_CACHE_DIR)
+                    try:
+                        with os.fdopen(fd, 'wb') as target:
+                            with gh('artifacts/%s/zip' % artifact_id, binary=True) as source:
+                                total = 0
+                                while True:
+                                    chunk = source.read(1024 * 1024)
+                                    if not chunk:
+                                        break
+                                    total += len(chunk)
+                                    if total > MAX_ARCHIVE_BYTES:
+                                        raise ValueError('artifact archive exceeds 512 MiB limit')
+                                    target.write(chunk)
+                        size = os.path.getsize(path)
+                        # Do not cache malformed or structurally unsafe ZIP archives.
+                        with zipfile.ZipFile(path) as archive:
+                            validate_archive(archive)
+                        if size <= MAX_CACHE_ENTRY_BYTES and MAX_CACHE_ENTRIES > 0 and MAX_CACHE_BYTES > 0:
+                            with _artifact_cache_lock:
+                                while _artifact_cache and (
+                                    len(_artifact_cache) >= MAX_CACHE_ENTRIES or
+                                    _artifact_cache_bytes + size > MAX_CACHE_BYTES
+                                ):
+                                    _, (old_path, old_size) = _artifact_cache.popitem(last=False)
+                                    _artifact_cache_bytes -= old_size
+                                    try:
+                                        os.unlink(old_path)
+                                    except FileNotFoundError:
+                                        pass
+                                if size <= MAX_CACHE_BYTES:
+                                    _artifact_cache[key] = (path, size)
+                                    _artifact_cache_bytes += size
+                                    cached = True
+                        stream = open(path, 'rb')
+                    except Exception:
+                        try:
+                            os.unlink(path)
+                        except FileNotFoundError:
+                            pass
+                        raise
         finally:
-            stream.close()
-        return
+            with _artifact_cache_lock:
+                slot = _artifact_download_locks.get(key)
+                if slot is not None:
+                    slot[1] -= 1
+                    if slot[1] == 0:
+                        _artifact_download_locks.pop(key, None)
 
-    # Only one caller downloads a given artifact for a given authenticated owner.
-    with gate:
-        with _artifact_cache_lock:
-            entry = _artifact_cache.get(key)
-            if entry and os.path.isfile(entry[0]):
-                _artifact_cache.move_to_end(key)
-                stream = open(entry[0], 'rb')
-                cached = True
-                path = None
-            else:
-                stream = None
-                cached = False
-                path = None
-
-        if stream is None:
-            fd, path = tempfile.mkstemp(prefix='artifact-', suffix='.zip', dir=_ARTIFACT_CACHE_DIR)
+    try:
+        yield stream
+    finally:
+        stream.close()
+        if not cached and path:
             try:
-                with os.fdopen(fd, 'wb') as target:
-                    with gh('artifacts/%s/zip' % artifact_id, binary=True) as source:
-                        total = 0
-                        while True:
-                            chunk = source.read(1024 * 1024)
-                            if not chunk:
-                                break
-                            total += len(chunk)
-                            if total > MAX_ARCHIVE_BYTES:
-                                raise ValueError('artifact archive exceeds 512 MiB limit')
-                            target.write(chunk)
-                size = os.path.getsize(path)
-                if size <= MAX_CACHE_ENTRY_BYTES and MAX_CACHE_ENTRIES > 0 and MAX_CACHE_BYTES > 0:
-                    with _artifact_cache_lock:
-                        while _artifact_cache and (
-                            len(_artifact_cache) >= MAX_CACHE_ENTRIES or
-                            _artifact_cache_bytes + size > MAX_CACHE_BYTES
-                        ):
-                            _, (old_path, old_size) = _artifact_cache.popitem(last=False)
-                            _artifact_cache_bytes -= old_size
-                            try:
-                                os.unlink(old_path)
-                            except FileNotFoundError:
-                                pass
-                        if size <= MAX_CACHE_BYTES:
-                            _artifact_cache[key] = (path, size)
-                            _artifact_cache_bytes += size
-                            cached = True
-                        else:
-                            cached = False
-                else:
-                    cached = False
-                stream = open(path, 'rb')
-            except Exception:
-                try:
-                    os.unlink(path)
-                except FileNotFoundError:
-                    pass
-                raise
-
-        try:
-            yield stream
-        finally:
-            stream.close()
-            if not cached and path:
-                try:
-                    os.unlink(path)
-                except FileNotFoundError:
-                    pass
+                os.unlink(path)
+            except FileNotFoundError:
+                pass
 
 
-# B01 cache uses a bounded temporary ZIP store and per-artifact download locks.
+
 def check(cond, msg='invalid arguments'):
     if not cond:
         raise ValueError(msg)
