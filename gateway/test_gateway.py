@@ -693,6 +693,57 @@ class Gateway(unittest.TestCase):
         self.assertRaisesRegex(ValueError,'hourly limit',s.submit,'group:new',self.a)
         self.assertIn('task',s.submit('other',self.a))
 
+    def test_c01_personal_and_shared_identity_boundaries(self):
+        cfg = {
+            'STATION_PERSON_alice': 'a' * 32,
+            'STATION_GROUP_team': 'b' * 32,
+            'OTHER_KEYS': 'c' * 32,
+            'UNRELATED_PROVIDER_TOKEN': 'd' * 32,
+        }
+        loaded = s.load_keys(cfg)
+        self.assertEqual(len(loaded), 2)
+        with patch.object(s, 'credentials', loaded):
+            personal = ('Bearer ' + 'a' * 32).encode()
+            shared = ('Bearer ' + 'b' * 32).encode()
+            self.assertEqual(s.identity(personal, ''), s.identity(personal, 'alice'))
+            self.assertEqual(s.identity(personal, 'arbitrary-label'), s.identity(personal, ''))
+            alice = s.identity(shared, 'alice')
+            bob = s.identity(shared, 'bob')
+            self.assertNotEqual(alice, bob)
+            self.assertEqual(alice, s.identity(shared, 'alice'))
+            self.assertIsNone(s.identity(shared, 'bad label!'))
+            self.assertIsNone(s.identity(('Bearer ' + 'c' * 32).encode(), ''))
+
+    def test_c01_task_ticket_is_bound_to_authenticated_owner(self):
+        stamp = str(int(time.time())) + '0123456789abcdef'
+        personal = s.identity(('Bearer ' + 'a' * 32).encode(), '')
+        other_personal = s.identity(('Bearer ' + 'b' * 32).encode(), '')
+        shared_alice = s.identity(('Bearer ' + 'd' * 32).encode(), 'alice')
+        shared_bob = s.identity(('Bearer ' + 'd' * 32).encode(), 'bob')
+        tickets = {
+            s.ticket(personal, 'v', stamp),
+            s.ticket(other_personal, 'v', stamp),
+            s.ticket(shared_alice, 'v', stamp),
+            s.ticket(shared_bob, 'v', stamp),
+        }
+        self.assertEqual(len(tickets), 4)
+
+    def test_c01_credential_revocation_is_applied_when_key_map_reloads(self):
+        cfg = {'STATION_KEYS': 'a' * 32 + ',' + 'b' * 32}
+        loaded = s.load_keys(cfg)
+        auth_a = ('Bearer ' + 'a' * 32).encode()
+        with patch.object(s, 'credentials', loaded):
+            self.assertIsNotNone(s.identity(auth_a, ''))
+        # Runtime credentials are a startup snapshot; removing a key from the
+        # deployment environment takes effect after the process reloads.
+        reloaded = s.load_keys({'STATION_KEYS': 'b' * 32})
+        with patch.object(s, 'credentials', reloaded):
+            self.assertIsNone(s.identity(auth_a, ''))
+
+    def test_c01_admin_route_does_not_exist_yet(self):
+        self.assertNotIn('admin', s.tools)
+        self.assertNotIn('/v1/admin', ['/v1/' + x for x in (*s.tools, 'raw', 'whoami')])
+
     def test_bounded_server_rejects_excess_connections(self):
         host=s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler,max_connections=1)
         self.addCleanup(host.server_close)

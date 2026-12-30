@@ -1,7 +1,7 @@
 name: Gateway unit tests
 on:
   push:
-    branches: [main]
+    branches: [main, default-test]
     paths: ['gateway/**', '.github/workflows/gateway-unit.yml']
   pull_request:
     paths: ['gateway/**', '.github/workflows/gateway-unit.yml']
