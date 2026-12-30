@@ -280,6 +280,21 @@ class Gateway(unittest.TestCase):
         self.assertEqual(large['frame_path'],'frames/frame.png')
         self.assertNotIn('pictures',large)
 
+    def test_frame_can_reuse_video_artifact_when_review_artifact_is_absent(self):
+        source=s.submit('a',self.a)['task']
+        original_gh=s.gh
+        def video_only(path,data=None,binary=False):
+            if path=='runs/1/artifacts':
+                return dict(artifacts=[dict(name='fetched-video',id=2,expired=False)])
+            return original_gh(path,data,binary)
+        with patch.object(s,'gh',video_only):
+            result=s.execute('a','frame',dict(task=source,time=3))
+        self.assertEqual(result['status'],'success')
+        self.assertEqual(result['error'],'single-frame metadata is missing')
+        self.assertEqual(len(self.inputs),2)
+        child=json.loads(self.inputs[1]['station_request'])
+        self.assertEqual(child['reuse_run'],'1')
+
     def test_frame_requires_unexpired_fetched_video_without_redownloading(self):
         source=s.submit('a',self.a)['task']
         original_gh=s.gh
