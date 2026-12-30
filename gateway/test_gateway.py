@@ -263,12 +263,17 @@ class Gateway(unittest.TestCase):
         self.assertEqual(request['source_task'],source)
         self.assertEqual(request['frame_at'],1.234)
         self.assertEqual(self.binary_downloads,1)
-        second=s.rpc('a',dict(jsonrpc='2.0',id=10,method='tools/call',
-            params=dict(name='frame',arguments=dict(task=source,time=1.234))))
+        def source_expired(path,data=None,binary=False):
+            if path=='runs/1/artifacts':
+                return dict(artifacts=[dict(name='review',id=0,expired=False)])
+            return frame_gh(path,data,binary)
+        with patch.object(s,'gh',source_expired):
+            second=s.rpc('a',dict(jsonrpc='2.0',id=10,method='tools/call',
+                params=dict(name='frame',arguments=dict(task=source,time=1.234))))
         second_meta=json.loads(second['result']['content'][0]['text'])
         self.assertEqual(second_meta['task'],meta['task'])
         self.assertEqual(len(self.inputs),2,'same source/time must reuse the frame task')
-        self.assertEqual(self.binary_downloads,1,'cached frame review ZIP must be reused')
+        self.assertEqual(self.binary_downloads,1,'cached frame review ZIP must be reused after source expiry')
 
     def test_frame_requires_unexpired_fetched_video_without_redownloading(self):
         source=s.submit('a',self.a)['task']
