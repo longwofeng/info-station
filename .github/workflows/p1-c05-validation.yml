@@ -1,0 +1,42 @@
+name: P1-C05 real Agent continuous reading and ledger verification
+run-name: P1-C05 live MCP / ledger verification
+on:
+  push:
+    branches: [default-test]
+    paths:
+      - 'development/tools/p1_c05_live_check.py'
+      - '.github/workflows/p1-c05-validation.yml'
+      - 'gateway/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: write
+jobs:
+  c05-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: default-test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install gateway dependencies
+        run: python -m pip install -r gateway/requirements.txt
+      - name: Compile C05 client and gateway
+        run: python -m py_compile gateway/server.py development/tools/p1_c05_live_check.py
+      - name: Run real MCP client against isolated gateway and live Actions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u development/tools/p1_c05_live_check.py | tee p1-c05-live.log
+      - name: Upload C05 evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: p1-c05-live-evidence
+          path: |
+            p1-c05-report.json
+            p1-c05-live.log
+          if-no-files-found: warn
+          retention-days: 7
