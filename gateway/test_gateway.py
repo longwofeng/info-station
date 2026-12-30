@@ -12,7 +12,7 @@ class Gateway(unittest.TestCase):
             if binary:
                 self.binary_downloads+=1
             if data:
-                self.inputs.append(data['inputs'])
+                self.inputs.append(dict(data['inputs'],ref=data.get('ref','main')))
                 return {}
             if path.startswith('workflows/'):
                 return dict(workflow_runs=[dict(id=i+1,display_title=x['station_id']) for i,x in enumerate(self.inputs)])
@@ -24,10 +24,6 @@ class Gateway(unittest.TestCase):
             buf=io.BytesIO()
             with zipfile.ZipFile(buf,'w') as z:
                 z.writestr('frames/4.jpg',b'image')
-                z.writestr('frames/frame.png',b'\x89PNG\r\n\x1a\nframe')
-                z.writestr('frames/frame.json',json.dumps(dict(requested_time=1.234,actual_time=1.24,
-                    source_width=1920,source_height=1080,width=1920,height=1080,
-                    frame_file='frame.png',mime='image/png',lossy=False,extraction='ffmpeg-source-frame')))
                 z.writestr('enhanced/index.json',json.dumps(dict(segments=[dict(start=2,end=5,file='s.json',boards=['board.jpg'])])))
                 z.writestr('enhanced/board.jpg',b'board')
             return buf
@@ -234,8 +230,21 @@ class Gateway(unittest.TestCase):
 
     def test_frame_extracts_from_existing_video_task_and_returns_source_resolution(self):
         source=s.submit('a',self.a)['task']
-        result=s.rpc('a',dict(jsonrpc='2.0',id=9,method='tools/call',
-            params=dict(name='frame',arguments=dict(task=source,time=1.234))))
+        frame_archive=io.BytesIO()
+        with zipfile.ZipFile(frame_archive,'w') as z:
+            z.writestr('frames/frame.png',b'\x89PNG\r\n\x1a\nframe')
+            z.writestr('frames/frame.json',json.dumps(dict(requested_time=1.234,actual_time=1.24,
+                source_width=1920,source_height=1080,width=1920,height=1080,
+                frame_file='frame.png',mime='image/png',lossy=False,extraction='ffmpeg-source-frame')))
+        original_gh=s.gh
+        def frame_gh(path,data=None,binary=False):
+            if binary:
+                self.binary_downloads+=1
+                return io.BytesIO(frame_archive.getvalue())
+            return original_gh(path,data,binary)
+        with patch.object(s,'gh',frame_gh):
+            result=s.rpc('a',dict(jsonrpc='2.0',id=9,method='tools/call',
+                params=dict(name='frame',arguments=dict(task=source,time=1.234))))
         self.assertFalse(result['result'].get('isError'),result['result'])
         meta=json.loads(result['result']['content'][0]['text'])
         self.assertEqual(meta['status'],'success')
@@ -248,7 +257,7 @@ class Gateway(unittest.TestCase):
         self.assertEqual(image['mimeType'],'image/png')
         child=self.inputs[1]
         self.assertEqual(child['ref'],'default-test')
-        request=json.loads(child['inputs']['station_request'])
+        request=json.loads(child['station_request'])
         self.assertTrue(request['frame_only'])
         self.assertEqual(request['reuse_run'],'1')
         self.assertEqual(request['source_task'],source)
