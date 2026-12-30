@@ -51,7 +51,7 @@ def load_admin_keys(env, business=None):
 
 def load_quotas(env, business):
     """Load optional per-credential rolling-hour task limits by stable key ID."""
-    ids = {internal_id(digest) for digest in business}
+    ids = {hashlib.sha256(digest.encode()).hexdigest()[:24] for digest in business}
     result = {}
     for name, raw in env.items():
         if not name.startswith('STATION_QUOTA_'):
