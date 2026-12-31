@@ -63,11 +63,11 @@ with patch.object(s,'gh',fake):
                 page=browser.new_page(viewport={'width':width,'height':height})
                 errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 base='http://127.0.0.1:'+str(host.server_port)
-                page.goto(base+'/admin/materials')
+                page.goto(base+'/admin/materials?task_id='+s.internal_id(source_task))
                 page.locator('#key').fill('z'*32);page.locator('#auth').click()
-                page.locator('#task').fill(s.internal_id(source_task));page.locator('#open').click()
+                expect(page.locator('#task')).to_have_value(s.internal_id(source_task));page.locator('#open').click()
                 expect(page.locator('#files .file')).to_have_count(6)
-                page.locator('#files .file').filter(has_text='overview.json').locator('button').click()
+                page.locator('#files .file').filter(has_text='board.png').locator('button').click()\n                expect(page.locator('#preview')).to_be_visible()\n                expect(page.locator('#download')).to_be_visible()\n                assert page.locator('#download').get_attribute('href').startswith('data:image/png;base64,')\n                assert len(dispatches)==0\n                page.locator('#files .file').filter(has_text='overview.json').locator('button').click()
                 expect(page.locator('#text')).to_contain_text('D05 fixture')
                 page.locator('#from').fill('0');page.locator('#to').fill('30')
                 page.locator('#locate').click()
@@ -77,7 +77,7 @@ with patch.object(s,'gh',fake):
                 assert len(dispatches)==1
                 with s.lock,s.db:
                     admin_rows=s.db.execute("select id,owner from tasks where owner like 'admin:%'").fetchall()
-                assert len(admin_rows)==1 and admin_rows[0][1].startswith('admin:')
+                assert len(admin_rows)==1 and admin_rows[0][1].startswith('admin:')\n                summary=s.Handler.admin_payload.__get__(object.__new__(s.Handler),s.Handler)('summary',{},'browser-admin')\n                assert summary['task_count']==1
                 expect(page.locator('#preview')).to_be_visible()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 assert not errors,errors
