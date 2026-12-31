@@ -1328,7 +1328,7 @@ class Handler(BaseHTTPRequestHandler):
             admin_id = admin_identity(auth)
             if not admin_id or self.headers.get('X-Station-User') is not None:
                 return self.reply(403 if admin_id is None and identity(auth, '') else 401)
-            if route not in ('summary', 'events', 'keys', 'statistics', 'records', 'usage', 'material'):
+            if route not in ('summary', 'events', 'keys', 'statistics', 'records', 'usage', 'material', 'resources'):
                 return self.reply(404)
             try:
                 result = self.admin_payload(route, parse_qs(path.query), admin_id)
