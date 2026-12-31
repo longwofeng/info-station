@@ -640,16 +640,25 @@ def request_frame(owner,a,admin_id=None):
                  source_run=source_run,frame_extraction_requested=1,video_reuse_requested=1)
         try:
             gh('workflows/video-fetcher.yml/dispatches',dict(ref='default-test',inputs=inputs))
-            mark(category='management' if admin_id else None,admin_id=admin_id,dispatch='accepted',frame_dispatches=1)
+            if admin_id is None:
+                mark(dispatch='accepted',frame_dispatches=1)
+            else:
+                mark(category='management',admin_id=admin_id,dispatch='accepted',frame_dispatches=1)
         except HTTPError as e:
             if 400<=e.code<500:
                 with lock, db:
                     db.execute('delete from tasks where id=?',(row[0],))
                     db.commit()
                 raise
-            mark(category='management' if admin_id else None,admin_id=admin_id,dispatch='unknown')
+            if admin_id is None:
+                mark(dispatch='unknown')
+            else:
+                mark(category='management',admin_id=admin_id,dispatch='unknown')
         except (OSError,ValueError):
-            mark(dispatch='unknown')
+            if admin_id is None:
+                mark(dispatch='unknown')
+            else:
+                mark(category='management',admin_id=admin_id,dispatch='unknown')
     deadline=time.monotonic()+wait
     while True:
         with lock, db:
