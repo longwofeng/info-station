@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 
-from drive_backup import DriveBackupError, DriveBackupUploader, upload_snapshot
+from drive_backup import DriveBackupError, DriveBackupUploader, backup_and_upload, upload_snapshot
 
 
 class FakeResponse:
@@ -134,6 +134,20 @@ class DriveBackupTests(unittest.TestCase):
     def test_missing_server_credentials_fail_closed(self):
         with self.assertRaisesRegex(DriveBackupError, "STATION_DRIVE_FOLDER_ID"):
             upload_snapshot(self.snapshot, env={})
+
+    def test_backup_and_upload_creates_consistent_snapshot_from_source_database(self):
+        import shutil
+        source = os.path.join(self.tmp.name, "source.sqlite")
+        shutil.copyfile(self.snapshot, source)
+        result = backup_and_upload(
+            source,
+            env={"STATION_DRIVE_FOLDER_ID": "folder-id-123456789",
+                 "STATION_DRIVE_SERVICE_ACCOUNT_JSON": "test-only"},
+            session=self.drive)
+        self.assertEqual(result["status"], "uploaded")
+        self.assertTrue(result["verified"])
+        self.assertEqual(result["ledger"]["ledger_id"], "unit-test-ledger")
+        self.assertEqual(len(self.drive.files), 1)
 
     def test_upload_rejects_invalid_sqlite_snapshot(self):
         with open(self.snapshot, "wb") as stream:
