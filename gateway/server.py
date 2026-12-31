@@ -9,6 +9,7 @@ from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 import admin_panel
+import material_panel
 
 def load_keys(env):
     # Only explicit namespaces. Never promote unrelated provider secrets.
@@ -964,7 +965,59 @@ class Handler(BaseHTTPRequestHandler):
         self.request.settimeout(120)
         super().setup()
 
-    def admin_payload(self, route, query):
+
+    def admin_material(self, query, admin_id):
+        task_id=query.get('task_id',[''])[0]
+        action=query.get('action',['list'])[0]
+        check(re.fullmatch(r'[a-f0-9]{24}',task_id or '') is not None,'invalid task id')
+        check(action in ('list','read','preview'),'invalid material action')
+        with lock, db:
+            row=next((r for r in db.execute('select * from tasks') if internal_id(r[0])==task_id),None)
+        check(row is not None,'task not found or expired')
+        state=observed(resolve(row))
+        if 'artifacts' not in state:
+            return dict(task_id=task_id,status=state.get('status'),artifact_state=state.get('artifact_state','unknown'),files=[])
+        spec=json.loads(row[2])
+        artifact=query.get('artifact',['article-review' if 'images' in spec else 'review'])[0]
+        check(artifact in ('review','article-review','fetched-video') and artifact in state['artifacts'],'artifact unavailable')
+        cache_owner='admin:'+admin_id
+        with cached_artifact(cache_owner,state['run'],state['artifacts'][artifact]) as stream, zipfile.ZipFile(stream) as archive:
+            validate_archive(archive)
+            if action=='list':
+                files=catalog(archive,{'type':query.get('type',[''])[0]})
+                timeline=None
+                if 'enhanced/index.json' in archive.namelist():
+                    info=archive.getinfo('enhanced/index.json')
+                    if info.file_size<=MAX_INDEX_BYTES:
+                        timeline=json.loads(archive.read('enhanced/index.json'))
+                return dict(task_id=task_id,status=state.get('status'),artifact_state=state.get('artifact_state'),
+                            source='existing_artifact',artifact=artifact,files=files,timeline=timeline)
+            path=query.get('file',[''])[0]
+            check(isinstance(path,str) and path in archive.namelist(),'unknown material file')
+            info=archive.getinfo(path)
+            check(not info.is_dir(),'not a file')
+            data=archive.read(path)
+            if action=='read':
+                check(len(data)<=MAX_READ_BYTES,'text file too large for inline reading')
+                return dict(file=path,mime=mime(path),data=base64.b64encode(data).decode(),
+                            text=data.decode('utf-8','replace'))
+            check(mime(path).startswith('image/'),'not an image')
+            check(0<len(data)<=MAX_MCP_IMAGE_SOURCE_BYTES,'image source unavailable or too large')
+            from PIL import Image
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                width,height=image.size
+                image.thumbnail((1440,1440))
+                out=io.BytesIO()
+                image.convert('RGB').save(out,format='JPEG',quality=88,optimize=True)
+                preview_width,preview_height=image.size
+            return dict(file=path,mime='image/jpeg',data=base64.b64encode(out.getvalue()).decode(),
+                        original_mime=mime(path),original_data=base64.b64encode(data).decode(),
+                        width=width,height=height,preview_width=preview_width,preview_height=preview_height)
+
+    def admin_payload(self, route, query, admin_id=None):
+        if route == 'material':
+            return self.admin_material(query, admin_id)
         if route == 'usage':
             with lock, db:
                 now=time.time()
@@ -1060,6 +1113,19 @@ class Handler(BaseHTTPRequestHandler):
         if path.path == '/health':
             mark(protocol='http',operation='health',category='health')
             return self.reply(200,{'ok':True})
+
+        if path.path == '/admin/materials':
+            mark(protocol='http',operation='admin_material_shell',category='management')
+            body=material_panel.HTML.encode('utf-8')
+            self.send_response(200)
+            self.send_header('Content-Type','text/html; charset=utf-8')
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Content-Security-Policy',"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('Content-Length',str(len(body)))
+            self.end_headers()
+            return self.write_body(body)
         if path.path == '/admin':
             mark(protocol='http',operation='admin_shell',category='management')
             body=admin_panel.HTML.encode('utf-8')
@@ -1081,10 +1147,10 @@ class Handler(BaseHTTPRequestHandler):
             admin_id = admin_identity(auth)
             if not admin_id or self.headers.get('X-Station-User') is not None:
                 return self.reply(403 if admin_id is None and identity(auth, '') else 401)
-            if route not in ('summary', 'events', 'keys', 'statistics', 'records', 'usage'):
+            if route not in ('summary', 'events', 'keys', 'statistics', 'records', 'usage', 'material'):
                 return self.reply(404)
             try:
-                result = self.admin_payload(route, parse_qs(path.query))
+                result = self.admin_payload(route, parse_qs(path.query), admin_id)
             except (TypeError, ValueError):
                 return self.reply(400)
             mark(category='management', admin_id=admin_id)
