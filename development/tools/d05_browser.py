@@ -78,7 +78,7 @@ with patch.object(s,'gh',fake):
                 with s.lock,s.db:
                     admin_rows=s.db.execute("select id,owner from tasks where owner like 'admin:%'").fetchall()
                 assert len(admin_rows)==1 and admin_rows[0][1].startswith('admin:')
-                assert page.locator('#preview').is_visible()
+                expect(page.locator('#preview')).to_be_visible()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 assert not errors,errors
                 page.screenshot(path=str(out/f'{width}.png'),full_page=True)
