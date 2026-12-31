@@ -60,7 +60,7 @@ with patch.object(s,'gh',fake):
         with sync_playwright() as p:
             browser=p.chromium.launch()
             for width,height in [(1440,900),(390,844)]:
-                page=browser.new_page(viewport={'width':width,'height':height})
+                dispatches_before=len(dispatches)\n                page=browser.new_page(viewport={'width':width,'height':height})
                 errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 base='http://127.0.0.1:'+str(host.server_port)
                 page.goto(base+'/admin/materials?task_id='+s.internal_id(source_task))
@@ -71,7 +71,7 @@ with patch.object(s,'gh',fake):
                 expect(page.locator('#preview')).to_be_visible()
                 expect(page.locator('#download')).to_be_visible()
                 assert page.locator('#download').get_attribute('href').startswith('data:image/png;base64,')
-                assert len(dispatches)==0
+                assert len(dispatches)==dispatches_before
                 page.locator('#files .file').filter(has_text='overview.json').locator('button').click()
                 expect(page.locator('#text')).to_contain_text('D05 fixture')
                 page.locator('#from').fill('0');page.locator('#to').fill('30')
