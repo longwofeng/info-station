@@ -1008,15 +1008,38 @@ class Handler(BaseHTTPRequestHandler):
             validate_archive(archive)
             if action=='list':
                 filters={'type':query.get('type',[''])[0]}
+                time_range=None
                 if 'start' in query or 'end' in query:
-                    filters['start']=int(query.get('start',['0'])[0])
-                    filters['end']=int(query.get('end',['86400'])[0])
-                files=catalog(archive,filters)
+                    time_range=(int(query.get('start',['0'])[0]),int(query.get('end',['86400'])[0]))
+                    check(0<=time_range[0]<time_range[1]<=86400,'invalid material time range')
                 timeline=None
                 if 'enhanced/index.json' in archive.namelist():
+                    if time_range:
+                        filters.update(start=time_range[0],end=time_range[1])
                     info=archive.getinfo('enhanced/index.json')
                     if info.file_size<=MAX_INDEX_BYTES:
                         timeline=json.loads(archive.read('enhanced/index.json'))
+                else:
+                    cues=[]
+                    pattern=re.compile(r'(\\d{2}):(\\d{2}):(\\d{2}),(\\d{3})\\s+-->\\s+(\\d{2}):(\\d{2}):(\\d{2}),(\\d{3})')
+                    for subtitle in [n for n in archive.namelist() if n.lower().endswith('.srt')]:
+                        raw=archive.read(subtitle)
+                        check(len(raw)<=MAX_READ_BYTES,'subtitle file too large')
+                        blocks=re.split(r'\\r?\\n\\s*\\r?\\n',raw.decode('utf-8','replace'))
+                        for block in blocks:
+                            lines=block.splitlines()
+                            match=next((pattern.search(line) for line in lines if pattern.search(line)),None)
+                            if not match: continue
+                            values=list(map(int,match.groups()))
+                            start=((values[0]*60+values[1])*60+values[2])+values[3]/1000
+                            end=((values[4]*60+values[5])*60+values[6])+values[7]/1000
+                            body=' '.join(line.strip() for line in lines[lines.index(match.string)+1:] if line.strip()) if match.string in lines else ' '.join(lines[2:])
+                            cues.append(dict(start=start,end=end,text=body,file=subtitle))
+                    cues.sort(key=lambda x:x['start'])
+                    if time_range:
+                        cues=[c for c in cues if c['start']<time_range[1] and c['end']>time_range[0]]
+                    timeline=dict(mode='subtitle',cues=cues)
+                files=catalog(archive,filters)
                 return dict(task_id=task_id,status=state.get('status'),artifact_state=state.get('artifact_state'),
                             source='existing_artifact',artifact=artifact,files=files,timeline=timeline)
             path=query.get('file',[''])[0]
