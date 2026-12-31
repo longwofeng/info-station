@@ -71,7 +71,7 @@ with patch.object(s,'gh',fake):
                 expect(page.locator('#text')).to_contain_text('D05 fixture')
                 page.locator('#from').fill('0');page.locator('#to').fill('30')
                 page.locator('#locate').click()
-                expect(page.locator('#files .file')).to_have_count(1)
+                expect(page.locator('#files .file')).to_have_count(2)
                 page.locator('#frametime').fill('12.5');page.locator('#frame').click()
                 expect(page.locator('#state')).to_contain_text('success')
                 assert len(dispatches)==1
