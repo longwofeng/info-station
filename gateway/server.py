@@ -1007,7 +1007,11 @@ class Handler(BaseHTTPRequestHandler):
         with cached_artifact(cache_owner,state['run'],state['artifacts'][artifact]) as stream, zipfile.ZipFile(stream) as archive:
             validate_archive(archive)
             if action=='list':
-                files=catalog(archive,{'type':query.get('type',[''])[0]})
+                filters={'type':query.get('type',[''])[0]}
+                if 'start' in query or 'end' in query:
+                    filters['start']=int(query.get('start',['0'])[0])
+                    filters['end']=int(query.get('end',['86400'])[0])
+                files=catalog(archive,filters)
                 timeline=None
                 if 'enhanced/index.json' in archive.namelist():
                     info=archive.getinfo('enhanced/index.json')
