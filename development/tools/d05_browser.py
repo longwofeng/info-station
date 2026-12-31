@@ -82,7 +82,9 @@ with patch.object(s,'gh',fake):
                 assert len(dispatches)==1
                 with s.lock,s.db:
                     admin_rows=s.db.execute("select id,owner from tasks where owner like 'admin:%'").fetchall()
-                assert len(admin_rows)==1 and admin_rows[0][1].startswith('admin:')\n                summary=s.Handler.admin_payload.__get__(object.__new__(s.Handler),s.Handler)('summary',{},'browser-admin')\n                assert summary['task_count']==1
+                assert len(admin_rows)==1 and admin_rows[0][1].startswith('admin:')
+                summary=s.Handler.admin_payload.__get__(object.__new__(s.Handler),s.Handler)('summary',{},'browser-admin')
+                assert summary['task_count']==1
                 expect(page.locator('#preview')).to_be_visible()
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                 assert not errors,errors
