@@ -1506,3 +1506,59 @@ class Gateway(unittest.TestCase):
     def test_d05_business_record_links_to_material_reader(self):
         import admin_panel
         self.assertIn("'/admin/materials?task_id='",admin_panel.HTML)
+
+
+    def test_d06_resource_snapshot_reports_measured_and_unavailable_sources(self):
+        from unittest.mock import patch
+        now=time.time()
+        calls=[]
+        def fake(path,data=None,binary=False):
+            calls.append(path)
+            if path=='runs?per_page=100':
+                return {'total_count':2,'workflow_runs':[
+                    {'name':'Video Fetcher','status':'completed','conclusion':'success',
+                     'run_started_at':'2026-12-31T00:00:00Z','completed_at':'2026-12-31T00:02:00Z',
+                     'updated_at':'2026-12-31T00:02:00Z'},
+                    {'name':'Gateway Unit','status':'in_progress','conclusion':None,
+                     'run_started_at':'2026-12-31T00:03:00Z','completed_at':None,
+                     'updated_at':'2026-12-31T00:03:00Z'}]}
+            if path=='artifacts?per_page=100&page=1':
+                return {'total_count':2,'artifacts':[
+                    {'name':'review','expired':False,'size_in_bytes':1024,'created_at':'2026-12-31T00:00:00Z'},
+                    {'name':'old','expired':True,'size_in_bytes':2048,'created_at':'2026-12-30T00:00:00Z'}]}
+            raise AssertionError(path)
+        with patch.object(s,'gh',fake),patch.dict(os.environ,{},clear=False):
+            handler=s.Handler.__new__(s.Handler)
+            out=handler.admin_payload('resources',{},'admin-test')
+        self.assertTrue(out['github_actions']['available'])
+        self.assertEqual(out['github_actions']['completed_duration_seconds'],120)
+        self.assertEqual(out['github_actions']['statuses']['in_progress'],1)
+        self.assertEqual(out['github_artifacts']['valid_bytes'],1024)
+        self.assertEqual(out['github_artifacts']['expired_bytes'],2048)
+        self.assertTrue(out['github_artifacts']['inventory_complete'])
+        self.assertFalse(out['render']['usage_metrics_available'])
+        self.assertIn('cache_directory_bytes',out['local_storage'])
+        self.assertIn('rss_bytes',out['process'])
+        self.assertNotIn('admin-test',json.dumps(out))
+        self.assertEqual(calls,['runs?per_page=100','artifacts?per_page=100&page=1'])
+
+    def test_d06_resource_endpoint_requires_admin_identity(self):
+        from http.client import HTTPConnection
+        import threading
+        admin='z'*32
+        with patch.object(s,'admin_credentials',s.load_admin_keys({'STATION_ADMIN_KEYS':admin},s.credentials)),patch.object(s,'gh',lambda path,data=None,binary=False:{'workflow_runs':[],'total_count':0,'artifacts':[]}):
+            with s.BoundedThreadingHTTPServer(('127.0.0.1',0),s.Handler) as host:
+                threading.Thread(target=host.serve_forever,daemon=True).start()
+                def call(key=None):
+                    conn=HTTPConnection(*host.server_address,timeout=8)
+                    conn.request('GET','/_admin/v1/resources',headers={'Authorization':'Bearer '+key} if key else {})
+                    r=conn.getresponse(); result=(r.status,r.read());conn.close();return result
+                try:
+                    self.assertEqual(call()[0],401)
+                    self.assertEqual(call('a'*32)[0],403)
+                    status,body=call(admin)
+                    self.assertEqual(status,200)
+                    self.assertIn(b'github_actions',body)
+                    self.assertEqual(len(self.inputs),0)
+                finally:
+                    host.shutdown()
