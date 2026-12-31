@@ -1483,7 +1483,7 @@ class Gateway(unittest.TestCase):
         payload=io.BytesIO()
         with zipfile.ZipFile(payload,'w') as z:
             z.writestr('subtitles/subtitle-ai-zh.srt',
-                       '1\\n00:00:01,000 --> 00:00:02,500\\n按字幕定位时间\\n\\n2\\n00:00:03,000 --> 00:00:04,000\\n第二句\\n')
+                       '1\n00:00:01,000 --> 00:00:02,500\n按字幕定位时间\n\n2\n00:00:03,000 --> 00:00:04,000\n第二句\n')
         raw=payload.getvalue()
         def fake(path,data=None,binary=False):
             if path=='runs/123':
