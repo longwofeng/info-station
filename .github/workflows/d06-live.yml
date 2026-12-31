@@ -2,7 +2,7 @@ name: P1-D06 real platform resource snapshot
 on:
   push:
     branches: [default-test]
-    paths: ['development/tools/d06_live_check.py','.github/workflows/d06-live.yml']
+    paths: ['gateway/server.py','development/tools/d06_live_check.py','.github/workflows/d06-live.yml']
   workflow_dispatch:
 permissions:
   contents: read
