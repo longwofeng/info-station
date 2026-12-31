@@ -67,7 +67,12 @@ with patch.object(s,'gh',fake):
                 page.locator('#key').fill('z'*32);page.locator('#auth').click()
                 expect(page.locator('#task')).to_have_value(s.internal_id(source_task));page.locator('#open').click()
                 expect(page.locator('#files .file')).to_have_count(6)
-                page.locator('#files .file').filter(has_text='board.png').locator('button').click()\n                expect(page.locator('#preview')).to_be_visible()\n                expect(page.locator('#download')).to_be_visible()\n                assert page.locator('#download').get_attribute('href').startswith('data:image/png;base64,')\n                assert len(dispatches)==0\n                page.locator('#files .file').filter(has_text='overview.json').locator('button').click()
+                page.locator('#files .file').filter(has_text='board.png').locator('button').click()
+                expect(page.locator('#preview')).to_be_visible()
+                expect(page.locator('#download')).to_be_visible()
+                assert page.locator('#download').get_attribute('href').startswith('data:image/png;base64,')
+                assert len(dispatches)==0
+                page.locator('#files .file').filter(has_text='overview.json').locator('button').click()
                 expect(page.locator('#text')).to_contain_text('D05 fixture')
                 page.locator('#from').fill('0');page.locator('#to').fill('30')
                 page.locator('#locate').click()
