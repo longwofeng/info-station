@@ -1061,7 +1061,7 @@ class Handler(BaseHTTPRequestHandler):
                 'select count(*), min(ts), max(ts) from request_events').fetchone()
             meta=dict(db.execute('select key,value from ledger_meta').fetchall())
             task_rows = db.execute(
-                'select owner, created from tasks order by created desc').fetchall()
+                'select owner, created from tasks where owner not like 'admin:%' order by created desc').fetchall()
             events = []
             if route == 'events':
                 try:
