@@ -11,7 +11,7 @@ permissions:
 jobs:
   unit:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,7 +20,7 @@ jobs:
       - name: Install gateway dependencies
         run: python -m pip install -r gateway/requirements.txt
       - name: Compile gateway
-        run: python -m py_compile gateway/server.py
+        run: python -m py_compile gateway/server.py gateway/ledger_backup.py gateway/drive_backup.py
       - name: Run gateway regression
         working-directory: gateway
-        run: python -m unittest -v test_gateway
+        run: python -m unittest -v test_gateway test_drive_backup
