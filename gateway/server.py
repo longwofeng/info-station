@@ -583,7 +583,7 @@ def catalog(z,a):
 def mime(name):
     return mimetypes.guess_type(name)[0] or 'application/octet-stream'
 
-def request_frame(owner,a):
+def request_frame(owner,a,admin_id=None):
     check(set(a)<= {'task','time','wait'} and isinstance(a.get('task'),str),'frame requires task and time')
     requested=a.get('time')
     check(type(requested) in (int,float) and 0<=requested<=86400,'time must be seconds between 0 and 86400')
@@ -607,9 +607,10 @@ def request_frame(owner,a):
     frame_spec=dict(url=source_spec['url'],level='L3',frame_only=True,frame_at=requested,
                     reuse_run=str(source_run),source_task=a['task'],dispatch_ref='default-test')
     spec=json.dumps(frame_spec,sort_keys=True)
+    task_owner=owner if admin_id is None else 'admin:'+admin_id
     with lock, db:
         row=db.execute('select * from tasks where owner=? and spec=? order by created desc limit 1',
-                       (owner,spec)).fetchone()
+                       (task_owner,spec)).fetchone()
         if row is None:
             if source_state.get('workflow_conclusion')!='success' or 'fetched-video' not in source_state.get('artifacts',{}):
                 return dict(status='source_unavailable',source_task=a['task'],
@@ -617,12 +618,13 @@ def request_frame(owner,a):
                             source_artifact_state=source_state.get('artifact_state','unknown'),
                             message='A successful workflow with an unexpired fetched-video artifact is required; no new video download was started.')
             now=time.time()
-            group=owner.split(':',1)[0]
-            used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
-                            (now-3600,group,group+':*')).fetchone()[0]
-            check(used<quota_limit(owner),'hourly limit')
-            tid=ticket(owner,'v',str(int(now))+secrets.token_hex(8))
-            db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,owner,spec,now))
+            if admin_id is None:
+                group=owner.split(':',1)[0]
+                used=db.execute('select count(*) from tasks where created>? and (owner=? or owner glob ?)',
+                                (now-3600,group,group+':*')).fetchone()[0]
+                check(used<quota_limit(owner),'hourly limit')
+            tid=ticket(task_owner,'v',str(int(now))+secrets.token_hex(8))
+            db.execute('insert into tasks values(?,?,?,?,NULL)',(tid,task_owner,spec,now))
             db.commit()
             row=(tid,owner,spec,now,None)
             created=True
@@ -630,24 +632,28 @@ def request_frame(owner,a):
             created=False
     if created:
         inputs=dict(station_id=row[0],station_request=json.dumps(frame_spec),video_url=frame_spec['url'])
-        mark(level='L3',dispatch='unconfirmed',source_run=source_run,
-             frame_extraction_requested=1,video_reuse_requested=1)
+        if admin_id is None:
+            mark(level='L3',dispatch='unconfirmed',source_run=source_run,
+                 frame_extraction_requested=1,video_reuse_requested=1)
+        else:
+            mark(category='management',admin_id=admin_id,level='L3',dispatch='unconfirmed',
+                 source_run=source_run,frame_extraction_requested=1,video_reuse_requested=1)
         try:
             gh('workflows/video-fetcher.yml/dispatches',dict(ref='default-test',inputs=inputs))
-            mark(dispatch='accepted',frame_dispatches=1)
+            mark(category='management' if admin_id else None,admin_id=admin_id,dispatch='accepted',frame_dispatches=1)
         except HTTPError as e:
             if 400<=e.code<500:
                 with lock, db:
                     db.execute('delete from tasks where id=?',(row[0],))
                     db.commit()
                 raise
-            mark(dispatch='unknown')
+            mark(category='management' if admin_id else None,admin_id=admin_id,dispatch='unknown')
         except (OSError,ValueError):
             mark(dispatch='unknown')
     deadline=time.monotonic()+wait
     while True:
         with lock, db:
-            current=db.execute('select * from tasks where id=? and owner=?',(row[0],owner)).fetchone()
+            current=db.execute('select * from tasks where id=? and owner=?',(row[0],task_owner)).fetchone()
         state=observed(resolve(current))
         if 'artifacts' in state or time.monotonic()>=deadline or state['status']=='dispatch_unknown':
             break
@@ -660,8 +666,9 @@ def request_frame(owner,a):
         return dict(task=row[0],status=state['status'],source_task=a['task'],
                     source_run=source_run,requested_time=requested,
                     error='single-frame review artifact is unavailable')
-    with cached_artifact(owner,state['run'],review_id) as f, zipfile.ZipFile(f) as z:
-        observe_reuse_stats(owner, state['run'], z)
+    with cached_artifact(task_owner,state['run'],review_id) as f, zipfile.ZipFile(f) as z:
+        if admin_id is None:
+            observe_reuse_stats(owner, state['run'], z)
         validate_archive(z)
         meta_path='frames/frame.json'
         if meta_path not in z.namelist():
@@ -970,10 +977,17 @@ class Handler(BaseHTTPRequestHandler):
         task_id=query.get('task_id',[''])[0]
         action=query.get('action',['list'])[0]
         check(re.fullmatch(r'[a-f0-9]{24}',task_id or '') is not None,'invalid task id')
-        check(action in ('list','read','preview'),'invalid material action')
+        check(action in ('list','read','preview','frame'),'invalid material action')
         with lock, db:
             row=next((r for r in db.execute('select * from tasks') if internal_id(r[0])==task_id),None)
         check(row is not None,'task not found or expired')
+        if action=='frame':
+            requested=query.get('time',[''])[0]
+            check(re.fullmatch(r'(?:\\d+(?:\\.\\d*)?|\\.\\d+)',requested or '') is not None,'invalid frame time')
+            result=request_frame(row[1],dict(task=row[0],time=float(requested),wait=0),admin_id)
+            result['task_id']=internal_id(result.pop('task',row[0])) if result.get('task') else task_id
+            result.pop('source_task',None)
+            return result
         state=observed(resolve(row))
         if 'artifacts' not in state:
             return dict(task_id=task_id,status=state.get('status'),artifact_state=state.get('artifact_state','unknown'),files=[])
