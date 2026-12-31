@@ -1517,7 +1517,7 @@ class Gateway(unittest.TestCase):
             if path=='runs?per_page=100':
                 return {'total_count':2,'workflow_runs':[
                     {'name':'Video Fetcher','status':'completed','conclusion':'success',
-                     'run_started_at':'2026-12-31T00:00:00Z','completed_at':'2026-12-31T00:02:00Z',
+                     'run_started_at':'2026-12-31T00:00:00Z',
                      'updated_at':'2026-12-31T00:02:00Z'},
                     {'name':'Gateway Unit','status':'in_progress','conclusion':None,
                      'run_started_at':'2026-12-31T00:03:00Z','completed_at':None,
