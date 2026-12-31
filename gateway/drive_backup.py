@@ -9,6 +9,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
@@ -178,12 +179,21 @@ def upload_snapshot(snapshot_path, env=None, session=None):
     return DriveBackupUploader(session, folder_id).upload(snapshot_path)
 
 
+def backup_and_upload(source_db_path, env=None, session=None):
+    """Create a consistent SQLite snapshot, upload it, then remove the local temp copy."""
+    from ledger_backup import backup
+    with tempfile.TemporaryDirectory(prefix="station-drive-backup-") as temp_dir:
+        snapshot_path = os.path.join(temp_dir, "ledger-snapshot.sqlite")
+        backup(source_db_path, snapshot_path)
+        return upload_snapshot(snapshot_path, env=env, session=session)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("snapshot", help="Already-created SQLite snapshot path")
+    parser.add_argument("database", help="Configured file-backed SQLite database path")
     args = parser.parse_args()
     try:
-        result = upload_snapshot(args.snapshot)
+        result = backup_and_upload(args.database)
     except Exception as exc:
         print("Drive backup failed: {}".format(exc), file=sys.stderr)
         return 1
