@@ -1,0 +1,25 @@
+name: P1-D07 integration and final regression
+on:
+  push:
+    branches: [default-test]
+    paths: ['development/tools/d07_integration.py','.github/workflows/d07-integration.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r gateway/requirements.txt
+      - run: PYTHONPATH=gateway python development/tools/d07_integration.py
+      - run: PYTHONPATH=gateway python -m unittest gateway.test_gateway -v
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d07-integration-evidence
+          path: d07-evidence/
