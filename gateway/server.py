@@ -1135,7 +1135,7 @@ class Handler(BaseHTTPRequestHandler):
                     conclusion=run.get('conclusion') or ('active' if status in ('queued','in_progress','waiting','requested') else 'unknown')
                     conclusions[conclusion]=conclusions.get(conclusion,0)+1
                     start=run.get('run_started_at') or (run.get('created_at') if status=='in_progress' else None)
-                    finish=run.get('completed_at')
+                    finish=run.get('completed_at') or (run.get('updated_at') if status=='completed' else None)
                     seconds=None
                     if start:
                         try:
@@ -1156,7 +1156,7 @@ class Handler(BaseHTTPRequestHandler):
                 github=dict(available=True,source='GitHub Actions REST API',sampled_runs=len(runs),
                             total_runs=run_data.get('total_count'),sample_complete=run_data.get('total_count',len(runs))<=len(runs),
                             statuses=statuses,conclusions=conclusions,
-                            completed_duration_count=len(durations),
+                            duration_basis='run_started_at_to_completed_at_or_updated_at_elapsed_not_billable',\n                            completed_duration_count=len(durations),
                             completed_duration_seconds=round(sum(durations),2),
                             average_duration_seconds=round(sum(durations)/len(durations),2) if durations else None,
                             max_duration_seconds=round(max(durations),2) if durations else None,
