@@ -1437,3 +1437,40 @@ class Gateway(unittest.TestCase):
                     self.assertEqual(len(self.inputs),0)
                 finally:
                     host.shutdown()
+
+
+    def test_d05_admin_material_reads_existing_artifact_under_admin_cache_scope(self):
+        owner=next(iter(s.credentials))
+        tid='fixture-material-task'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',
+                     (tid,owner,json.dumps({'url':'https://example.org','level':'L1'}),time.time()-10,123))
+        raw=io.BytesIO()
+        with zipfile.ZipFile(raw,'w') as z:
+            z.writestr('overview.json',json.dumps({'title':'fixture'}))
+            z.writestr('subtitles/subtitle-zh.json',json.dumps({'body':[{'from':1,'to':2,'content':'测试字幕'}]}))
+        payload=raw.getvalue()
+        def fake(path,data=None,binary=False):
+            if path=='runs/123':
+                return dict(display_title=tid,head_branch='main',path='.github/workflows/video-fetcher.yml',
+                            status='completed',conclusion='success')
+            if path=='runs/123/artifacts':
+                return dict(artifacts=[dict(name='review',id=987,expired=False)])
+            if path=='artifacts/987/zip' and binary:
+                return io.BytesIO(payload)
+            raise AssertionError(path)
+        with patch.object(s,'gh',fake):
+            handler=s.Handler.__new__(s.Handler)
+            out=handler.admin_material({'task_id':[s.internal_id(tid)],'action':['list']},'admin-fixture')
+            self.assertEqual(out['status'],'success')
+            self.assertEqual(out['source'],'existing_artifact')
+            self.assertIn('overview.json',[x['file'] for x in out['files']])
+            self.assertIn(('admin:admin-fixture','123',987),s._artifact_cache)
+            self.assertNotIn((owner,'123',987),s._artifact_cache)
+
+    def test_d05_material_page_is_memory_only_and_explicit_frame_only(self):
+        import material_panel
+        self.assertIn('name="viewport"',material_panel.HTML)
+        self.assertIn('显式获取高清帧',material_panel.HTML)
+        self.assertIn("action:'frame'",material_panel.HTML)
+        self.assertNotIn('localStorage',material_panel.HTML)
+        self.assertNotIn('sessionStorage',material_panel.HTML)
