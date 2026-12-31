@@ -1474,3 +1474,34 @@ class Gateway(unittest.TestCase):
         self.assertIn("action:'frame'",material_panel.HTML)
         self.assertNotIn('localStorage',material_panel.HTML)
         self.assertNotIn('sessionStorage',material_panel.HTML)
+
+
+    def test_d05_subtitle_timeline_fallback_without_enhanced_index(self):
+        owner=next(iter(s.credentials));tid='fixture-srt-task'
+        s.db.execute('insert into tasks values(?,?,?,?,?)',
+                     (tid,owner,json.dumps({'url':'https://example.org','level':'L2'}),time.time()-10,123))
+        payload=io.BytesIO()
+        with zipfile.ZipFile(payload,'w') as z:
+            z.writestr('subtitles/subtitle-ai-zh.srt',
+                       '1\\n00:00:01,000 --> 00:00:02,500\\n按字幕定位时间\\n\\n2\\n00:00:03,000 --> 00:00:04,000\\n第二句\\n')
+        raw=payload.getvalue()
+        def fake(path,data=None,binary=False):
+            if path=='runs/123':
+                return dict(display_title=tid,head_branch='main',path='.github/workflows/video-fetcher.yml',
+                            status='completed',conclusion='success')
+            if path=='runs/123/artifacts':
+                return dict(artifacts=[dict(name='review',id=988,expired=False)])
+            if path=='artifacts/988/zip' and binary:return io.BytesIO(raw)
+            raise AssertionError(path)
+        with patch.object(s,'gh',fake):
+            handler=s.Handler.__new__(s.Handler)
+            out=handler.admin_material({'task_id':[s.internal_id(tid)],'action':['list']},'admin-srt')
+            self.assertEqual(out['timeline']['mode'],'subtitle')
+            self.assertEqual(out['timeline']['cues'][0]['text'],'按字幕定位时间')
+            filtered=handler.admin_material({'task_id':[s.internal_id(tid)],'action':['list'],'start':['2'],'end':['3']},'admin-srt')
+            self.assertEqual(len(filtered['timeline']['cues']),1)
+            self.assertEqual(filtered['timeline']['cues'][0]['start'],1.0)
+
+    def test_d05_business_record_links_to_material_reader(self):
+        import admin_panel
+        self.assertIn("'/admin/materials?task_id='",admin_panel.HTML)
