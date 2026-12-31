@@ -1482,8 +1482,9 @@ class Gateway(unittest.TestCase):
                      (tid,owner,json.dumps({'url':'https://example.org','level':'L2'}),time.time()-10,123))
         payload=io.BytesIO()
         with zipfile.ZipFile(payload,'w') as z:
-            z.writestr('subtitles/subtitle-ai-zh.srt',
-                       '1\n00:00:01,000 --> 00:00:02,500\n按字幕定位时间\n\n2\n00:00:03,000 --> 00:00:04,000\n第二句\n')
+            z.writestr('subtitles/subtitle-ai-zh.srt', '\n'.join([
+                '1','00:00:01,000 --> 00:00:02,500','按字幕定位时间','',
+                '2','00:00:03,000 --> 00:00:04,000','第二句','']))
         raw=payload.getvalue()
         def fake(path,data=None,binary=False):
             if path=='runs/123':
