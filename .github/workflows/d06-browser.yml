@@ -1,0 +1,25 @@
+name: P1-D06 system resources browser acceptance
+on:
+  push:
+    branches: [default-test]
+    paths: ['gateway/server.py','gateway/admin_panel.py','development/tools/d06_browser.py','.github/workflows/d06-browser.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r gateway/requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=gateway python development/tools/d06_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d06-browser-evidence
+          path: d06-browser-evidence/
