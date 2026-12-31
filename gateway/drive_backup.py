@@ -138,7 +138,8 @@ class DriveBackupUploader:
         }
         start = _checked(self.session.post(
             DRIVE_UPLOAD_API + "/files",
-            params={"uploadType": "resumable", "supportsAllDrives": "true",\n                    "fields": "id,name,size,appProperties,parents"},
+            params={"uploadType": "resumable", "supportsAllDrives": "true",
+                    "fields": "id,name,size,appProperties,parents"},
             json=metadata,
             headers={"X-Upload-Content-Type": "application/vnd.sqlite3",
                      "X-Upload-Content-Length": str(size)},
