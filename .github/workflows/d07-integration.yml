@@ -17,6 +17,8 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install -r gateway/requirements.txt
       - run: PYTHONPATH=gateway python development/tools/d07_integration.py
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: PYTHONPATH=gateway python -m unittest gateway.test_gateway -v
       - uses: actions/upload-artifact@v4
         if: always()
