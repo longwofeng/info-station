@@ -1,0 +1,25 @@
+name: P1-D05 materials browser acceptance
+on:
+  push:
+    branches: [default-test]
+    paths: ['gateway/**', 'development/tools/d05_browser.py', '.github/workflows/d05-browser.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r gateway/requirements.txt playwright
+      - run: python -m playwright install --with-deps chromium
+      - run: PYTHONPATH=gateway python development/tools/d05_browser.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: d05-browser-evidence
+          path: d05-browser-evidence/
