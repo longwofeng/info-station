@@ -1464,8 +1464,8 @@ class Gateway(unittest.TestCase):
             self.assertEqual(out['status'],'success')
             self.assertEqual(out['source'],'existing_artifact')
             self.assertIn('overview.json',[x['file'] for x in out['files']])
-            self.assertIn(('admin:admin-fixture','123',987),s._artifact_cache)
-            self.assertNotIn((owner,'123',987),s._artifact_cache)
+            self.assertIn(('admin:admin-fixture','123','987'),s._artifact_cache)
+            self.assertNotIn((owner,'123','987'),s._artifact_cache)
 
     def test_d05_material_page_is_memory_only_and_explicit_frame_only(self):
         import material_panel
