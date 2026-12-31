@@ -992,7 +992,7 @@ class Handler(BaseHTTPRequestHandler):
         check(row is not None,'task not found or expired')
         if action=='frame':
             requested=query.get('time',[''])[0]
-            check(re.fullmatch(r'(?:\\d+(?:\\.\\d*)?|\\.\\d+)',requested or '') is not None,'invalid frame time')
+            check(re.fullmatch(r'(?:\d+(?:\.\d*)?|\.\d+)',requested or '') is not None,'invalid frame time')
             result=request_frame(row[1],dict(task=row[0],time=float(requested),wait=0),admin_id)
             result['task_id']=internal_id(result.pop('task',row[0])) if result.get('task') else task_id
             result.pop('source_task',None)
@@ -1167,7 +1167,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_body(body)
         if path.path.startswith('/_admin/'):
             route = path.path.removeprefix('/_admin/v1/')
-            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records','usage') else 'unknown'), category='admin_denied')
+            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records','usage','material') else 'unknown'), category='admin_denied')
             if len(self.headers.get_all('Authorization', [])) != 1:
                 return self.reply(401)
             auth = self.headers.get('Authorization', '').encode()
