@@ -1021,11 +1021,11 @@ class Handler(BaseHTTPRequestHandler):
                         timeline=json.loads(archive.read('enhanced/index.json'))
                 else:
                     cues=[]
-                    pattern=re.compile(r'(\\d{2}):(\\d{2}):(\\d{2}),(\\d{3})\\s+-->\\s+(\\d{2}):(\\d{2}):(\\d{2}),(\\d{3})')
+                    pattern=re.compile(r'(\d{2}):(\d{2}):(\d{2}),(\d{3})\s+-->\s+(\d{2}):(\d{2}):(\d{2}),(\d{3})')
                     for subtitle in [n for n in archive.namelist() if n.lower().endswith('.srt')]:
                         raw=archive.read(subtitle)
                         check(len(raw)<=MAX_READ_BYTES,'subtitle file too large')
-                        blocks=re.split(r'\\r?\\n\\s*\\r?\\n',raw.decode('utf-8','replace'))
+                        blocks=re.split(r'\r?\n\s*\r?\n',raw.decode('utf-8','replace'))
                         for block in blocks:
                             lines=block.splitlines()
                             match=next((pattern.search(line) for line in lines if pattern.search(line)),None)
