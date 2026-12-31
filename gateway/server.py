@@ -118,6 +118,7 @@ quota_limits=load_quotas(os.environ,credentials)
 keys=[v.strip() for v in os.getenv('STATION_KEYS','').split(',') if v.strip()]  # live.py client
 token = os.environ['GH_TOKEN']
 lock = threading.RLock()
+_PROCESS_STARTED_AT = time.time()
 DB_PATH = os.getenv('STATION_DB', ':memory:')
 STORAGE_MODE = 'sqlite_file_configured_unverified' if DB_PATH != ':memory:' else 'process_memory'
 db = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30)
@@ -1068,6 +1069,136 @@ class Handler(BaseHTTPRequestHandler):
     def admin_payload(self, route, query, admin_id=None):
         if route == 'material':
             return self.admin_material(query, admin_id)
+        if route == 'resources':
+            now=time.time()
+            def proc_kib(name):
+                try:
+                    with open('/proc/self/status',encoding='ascii') as f:
+                        for line in f:
+                            if line.startswith(name+':'):
+                                return int(line.split()[1])*1024
+                except (OSError,ValueError,IndexError):
+                    pass
+                return None
+            def cgroup_value(paths):
+                for path in paths:
+                    try:
+                        raw=open(path,encoding='ascii').read().strip()
+                        if raw and raw!='max':
+                            return int(raw)
+                    except (OSError,ValueError):
+                        continue
+                return None
+            def tree_bytes(root):
+                total=0
+                try:
+                    for base,dirs,files in os.walk(root):
+                        for name in files:
+                            try: total+=os.path.getsize(os.path.join(base,name))
+                            except OSError: pass
+                except OSError:
+                    return None
+                return total
+            with _artifact_cache_lock:
+                cache_entries=len(_artifact_cache)
+                cache_index_bytes=_artifact_cache_bytes
+            disk=shutil.disk_usage(_ARTIFACT_CACHE_DIR)
+            db_bytes=None
+            if DB_PATH!=':memory:':
+                db_bytes=0
+                for suffix in ('','-wal','-shm'):
+                    try: db_bytes+=os.path.getsize(DB_PATH+suffix)
+                    except OSError: pass
+            counters=dict(cache_hits=0,cache_misses=0,cache_coalesced_hits=0,zip_downloads=0,zip_download_bytes=0)
+            with lock,db:
+                for (raw,) in db.execute('select payload from request_events'):
+                    try: e=json.loads(raw)
+                    except (TypeError,ValueError): continue
+                    for field in counters:
+                        counters[field]+=max(0,int(e.get({'cache_hits':'artifact_cache_hits','cache_misses':'artifact_cache_misses','cache_coalesced_hits':'artifact_cache_coalesced_hits','zip_downloads':'artifact_zip_downloads','zip_download_bytes':'artifact_zip_download_bytes'}[field],0) or 0))
+                ledger=dict(event_count=db.execute('select count(*) from request_events').fetchone()[0],
+                            oldest_event=db.execute('select min(ts) from request_events').fetchone()[0],
+                            newest_event=db.execute('select max(ts) from request_events').fetchone()[0],
+                            write_failures_since_start=_ledger_write_failures,
+                            retention_days=LEDGER_RETENTION_DAYS,storage=STORAGE_MODE)
+            github=dict(available=False,source='GitHub Actions REST API',note='尚未读取')
+            try:
+                run_data=gh('runs?per_page=100')
+                runs=run_data.get('workflow_runs',[])
+                durations=[]
+                statuses={}
+                conclusions={}
+                by_workflow={}
+                for run in runs:
+                    status=run.get('status') or 'unknown'
+                    statuses[status]=statuses.get(status,0)+1
+                    conclusion=run.get('conclusion') or ('active' if status in ('queued','in_progress','waiting','requested') else 'unknown')
+                    conclusions[conclusion]=conclusions.get(conclusion,0)+1
+                    start=run.get('run_started_at') or (run.get('created_at') if status=='in_progress' else None)
+                    finish=run.get('completed_at')
+                    seconds=None
+                    if start:
+                        try:
+                            from datetime import datetime
+                            begin=datetime.fromisoformat(start.replace('Z','+00:00')).timestamp()
+                            end=datetime.fromisoformat(finish.replace('Z','+00:00')).timestamp() if finish else now
+                            seconds=max(0,end-begin)
+                            if finish: durations.append(seconds)
+                        except (TypeError,ValueError):
+                            pass
+                    name=run.get('name') or '未命名'
+                    bucket=by_workflow.setdefault(name,dict(runs=0,completed=0,total_seconds=0.0,last_run=None))
+                    bucket['runs']+=1
+                    if finish and seconds is not None:
+                        bucket['completed']+=1;bucket['total_seconds']+=seconds
+                    updated=run.get('updated_at') or run.get('created_at')
+                    if updated and (bucket['last_run'] is None or updated>bucket['last_run']): bucket['last_run']=updated
+                github=dict(available=True,source='GitHub Actions REST API',sampled_runs=len(runs),
+                            total_runs=run_data.get('total_count'),sample_complete=run_data.get('total_count',len(runs))<=len(runs),
+                            statuses=statuses,conclusions=conclusions,
+                            completed_duration_count=len(durations),
+                            completed_duration_seconds=round(sum(durations),2),
+                            average_duration_seconds=round(sum(durations)/len(durations),2) if durations else None,
+                            max_duration_seconds=round(max(durations),2) if durations else None,
+                            workflows=[dict(name=k,**v) for k,v in sorted(by_workflow.items(),key=lambda x:x[1]['total_seconds'],reverse=True)[:12]])
+            except Exception as exc:
+                github=dict(available=False,source='GitHub Actions REST API',note='读取失败：'+type(exc).__name__)
+            artifacts=dict(available=False,source='GitHub Actions artifact inventory',note='尚未读取')
+            try:
+                pages=[]
+                first=gh('artifacts?per_page=100&page=1')
+                pages.append(first)
+                total=first.get('total_count',len(first.get('artifacts',[])))
+                all_items=list(first.get('artifacts',[]))
+                for page in range(2,min(10,(total+99)//100)+1):
+                    part=gh('artifacts?per_page=100&page='+str(page))
+                    all_items.extend(part.get('artifacts',[]))
+                valid=[x for x in all_items if not x.get('expired',False)]
+                expired=[x for x in all_items if x.get('expired',False)]
+                artifacts=dict(available=True,source='GitHub Actions artifact inventory',
+                               total_artifacts=total,sampled_artifacts=len(all_items),
+                               inventory_complete=len(all_items)>=total,
+                               valid_artifacts=len(valid),expired_artifacts=len(expired),
+                               valid_bytes=sum(max(0,int(x.get('size_in_bytes',0) or 0)) for x in valid),
+                               expired_bytes=sum(max(0,int(x.get('size_in_bytes',0) or 0)) for x in expired),
+                               oldest_sample=min((x.get('created_at') for x in all_items if x.get('created_at')),default=None),
+                               newest_sample=max((x.get('created_at') for x in all_items if x.get('created_at')),default=None))
+            except Exception as exc:
+                artifacts=dict(available=False,source='GitHub Actions artifact inventory',note='读取失败：'+type(exc).__name__)
+            render=dict(detected=os.getenv('RENDER','').lower()=='true',
+                        service_id_configured=bool(os.getenv('RENDER_SERVICE_ID')),
+                        usage_metrics_available=False,
+                        note='当前网关未接入 Render 用量/指标 API；不以免费套餐上限推算实际已用量。')
+            return dict(schema=1,generated_at=now,source='live_process_and_github_rest',
+                process=dict(uptime_seconds=max(0,now-_PROCESS_STARTED_AT),rss_bytes=proc_kib('VmRSS'),
+                             peak_rss_bytes=proc_kib('VmHWM'),threads=proc_kib('Threads')//1024 if proc_kib('Threads') is not None else None,
+                             cgroup_memory_bytes=cgroup_value(['/sys/fs/cgroup/memory.current','/sys/fs/cgroup/memory/memory.usage_in_bytes']),
+                             cgroup_memory_limit_bytes=cgroup_value(['/sys/fs/cgroup/memory.max','/sys/fs/cgroup/memory/memory.limit_in_bytes'])),
+                local_storage=dict(cache_entries=cache_entries,cache_index_bytes=cache_index_bytes,
+                    cache_directory_bytes=tree_bytes(_ARTIFACT_CACHE_DIR),filesystem_total_bytes=disk.total,
+                    filesystem_used_bytes=disk.used,filesystem_free_bytes=disk.free,
+                    database_bytes=db_bytes,database_mode=STORAGE_MODE),
+                cache_counters=counters,ledger=ledger,github_actions=github,github_artifacts=artifacts,render=render)
         if route == 'usage':
             with lock, db:
                 now=time.time()
@@ -1190,7 +1321,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.write_body(body)
         if path.path.startswith('/_admin/'):
             route = path.path.removeprefix('/_admin/v1/')
-            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records','usage','material') else 'unknown'), category='admin_denied')
+            mark(protocol='http', operation='admin_'+(route if route in ('summary','events','keys','statistics','records','usage','material','resources') else 'unknown'), category='admin_denied')
             if len(self.headers.get_all('Authorization', [])) != 1:
                 return self.reply(401)
             auth = self.headers.get('Authorization', '').encode()
